@@ -1,5 +1,11 @@
 # Mount Route Planner
 
+## [v2.6.2](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.6.2) (2026-12-03)
+[Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.6.2) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
+
+### Changes
+- Support for WoW Patch 12.1.7.
+
 ## [v2.6.1](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.6.1) (2026-11-25)
 [Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.6.1) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
 
