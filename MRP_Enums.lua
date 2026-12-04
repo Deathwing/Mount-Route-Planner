@@ -45,6 +45,7 @@ MRP.FilterSourceType = {
     Quest = "Quest",
     Treasure = "Treasure",
     Vendor = "Vendor",
+    Profession = "Profession",
 }
 
 MRP.FilterSourceTypeOrder = {
@@ -54,8 +55,24 @@ MRP.FilterSourceTypeOrder = {
     "OpenWorld",
     "Quest",
     "Treasure",
-    "Vendor"
+    "Vendor",
+    "Profession"
 }
+
+local openWorldSourceTypes = {
+    [MRP.FilterSourceType.OpenWorld] = true,
+    [MRP.FilterSourceType.Quest] = true,
+    [MRP.FilterSourceType.Treasure] = true,
+    [MRP.FilterSourceType.Vendor] = true,
+    [MRP.FilterSourceType.Profession] = true,
+}
+
+--- Whether steps of this source type keep their entry in OPEN_WORLD.
+---@param sourceType string?
+---@return boolean
+function MRP.IsOpenWorldSourceType(sourceType)
+    return sourceType ~= nil and openWorldSourceTypes[sourceType] == true
+end
 
 ---@enum FilterCollectedState
 MRP.FilterCollectedState = {
@@ -95,6 +112,7 @@ MRP.FilterHoliday = {
     PilgrimsBounty = "event_pilgrims",
     FeastOfWinterVeil = "event_winterveil",
     PiratesDay = "event_pirates",
+    DarkmoonFaire = "event_darkmoon",
     WoWAnniversary = "event_anniversary",
 }
 
@@ -111,24 +129,27 @@ MRP.FilterHolidayOrder = {
     "PilgrimsBounty",
     "FeastOfWinterVeil",
     "PiratesDay",
+    "DarkmoonFaire",
     "WoWAnniversary",
 }
 
 --- Map from FilterHoliday condition strings to known calendar event IDs.
 --- Used by the runtime calendar scanner to match active events.
 MRP.HolidayCalendarEventIDs = {
-    ["event_lunar"] = { 181 },                    -- Lunar Festival
+    ["event_lunar"] = { 327 },                    -- Lunar Festival
     ["event_love"] = { 335, 423 },                -- Love is in the Air
-    ["event_noblegarden"] = { 233 },              -- Noblegarden
+    ["event_noblegarden"] = { 181 },              -- Noblegarden
     ["event_childrens"] = { 201 },                -- Children's Week
-    ["event_midsummer"] = { 341, 424 },           -- Midsummer Fire Festival
+    ["event_midsummer"] = { 341 },                -- Midsummer Fire Festival
     ["event_brewfest"] = { 372 },                 -- Brewfest
-    ["event_hallows"] = { 324, 425 },             -- Hallow's End
+    ["event_hallows"] = { 324 },                  -- Hallow's End
     ["event_dead"] = { 409 },                     -- Day of the Dead
     ["event_pilgrims"] = { 404 },                 -- Pilgrim's Bounty
     ["event_winterveil"] = { 141 },               -- Feast of Winter Veil
     ["event_pirates"] = { 398 },                  -- Pirates' Day
-    ["event_anniversary"] = { 1262, 1418, 1266 }, -- WoW Anniversary / Bronze Celebration
+    ["event_darkmoon"] = { 479, 374, 375, 376, 263, 264 }, -- Darkmoon Faire
+    -- Each anniversary year gets a new holiday id
+    ["event_anniversary"] = { 1808, 1501, 1500, 1592, 1593, 1594, 1595, 1397, 1262 }, -- WoW's Anniversary
 }
 
 ---@enum RequiredAddon

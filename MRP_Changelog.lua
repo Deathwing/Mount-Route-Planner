@@ -11,9 +11,22 @@ local GetAddOnMetadataCompat = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddO
 local CURRENT_VERSION = GetAddOnMetadataCompat(ADDON_NAME, "Version") or "v0.0.0"
 -- Only advance this when CHANGELOG_CONTENT gains new user-facing notes.
 -- Patch/data-only releases can keep the previous changelog version to suppress a new popup.
-local CHANGELOG_VERSION = "v2.6.0"
+local CHANGELOG_VERSION = "v2.7.0"
 
 local CHANGELOG_CONTENT = [[
+|cffffd200Mount Route Planner 2.7.0|r
+
+|cff00ff00What's New|r
+- Crafted, fished and Archaeology mounts now route to their trainer or recipe, with the skill needed
+- Warlock and Paladin class mount quests are routed; class-only mounts show only for that class
+- Patch 12.1.7: Talebound shop mounts at the Traveling Raven and the Winter Veil Greench mount
+
+|cffff2020Fixes|r
+- Classic versions show real vendor prices and recognize mounts you already own
+- Many more mounts are routed in every game version; other-faction vendors are hidden
+- Reputation, race, Darkmoon Faire and Noblegarden requirements are respected
+
+
 |cffffd200Mount Route Planner 2.6.0|r
 
 |cff00ff00What's New|r

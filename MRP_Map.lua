@@ -519,7 +519,7 @@ local function GetRoutePinBadgeAtlas(sourceType)
         return "QuestNormal"
     elseif sourceType == MRP.FilterSourceType.Treasure then
         return "VignetteLoot"
-    elseif sourceType == MRP.FilterSourceType.Vendor then
+    elseif sourceType == MRP.FilterSourceType.Vendor or sourceType == MRP.FilterSourceType.Profession then
         return "Banker"
     end
     return nil
@@ -1064,7 +1064,7 @@ local function GetStepEntry(step)
         return MRP.Data.RAIDS[step.source.name]
     elseif t == MRP.FilterSourceType.WorldBoss then
         return MRP.Data.WORLD_BOSSES[step.source.name]
-    elseif t == MRP.FilterSourceType.OpenWorld or t == MRP.FilterSourceType.Quest or t == MRP.FilterSourceType.Treasure or t == MRP.FilterSourceType.Vendor then
+    elseif MRP.IsOpenWorldSourceType(t) then
         return MRP.Data.OPEN_WORLD[step.source.name]
     end
     return nil
@@ -1523,7 +1523,9 @@ function Map:UpdateOverlay()
                     if x and y then
                         local mounts = {}
                         for _, mount in ipairs(step.mounts) do
-                            table.insert(mounts, { id = mount.id, name = mount.name, icon = mount.icon, spellId = mount.spellId, itemId = mount.itemId })
+                            if MRP.Core:IsMountAllowed(mount) then
+                                table.insert(mounts, { id = mount.id, name = mount.name, icon = mount.icon, spellId = mount.spellId, itemId = mount.itemId, altItemIds = mount.altItemIds })
+                            end
                         end
                         local diffWarning
                         if step.source.type == MRP.FilterSourceType.Dungeon or step.source.type == MRP.FilterSourceType.Raid then

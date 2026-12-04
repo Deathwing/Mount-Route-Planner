@@ -87,7 +87,18 @@ function Core:IsMountFactionAllowed(mount)
     end
 
     local factionMask = mount.source.factionMask
-    if factionMask == nil or factionMask == 0 or factionMask == -1 then
+    if factionMask == nil then
+        -- Only on clients whose mount ids are journal ids
+        if C_MountJournal and C_MountJournal.GetMountInfoByID and WOW_PROJECT_ID ~= WOW_PROJECT_CLASSIC and WOW_PROJECT_ID ~= WOW_PROJECT_BURNING_CRUSADE_CLASSIC then
+            local name, _, _, _, _, _, _, isFactionSpecific, faction = C_MountJournal.GetMountInfoByID(mount.id)
+            if name and not MRP.Util.IsSecret(isFactionSpecific) and not MRP.Util.IsSecret(faction) and isFactionSpecific and faction ~= nil then
+                return (faction == 0 and "Horde" or "Alliance") == UnitFactionGroup("player")
+            end
+        end
+        return true
+    end
+
+    if factionMask == 0 or factionMask == -1 then
         return true
     end
 
@@ -101,6 +112,131 @@ function Core:IsMountFactionAllowed(mount)
     end
 
     return false
+end
+
+---@param mount Mount
+---@return boolean isAllowed
+function Core:IsMountClassAllowed(mount)
+    local mask = mount.source.classMask
+    if not mask or mask <= 0 then
+        return true
+    end
+
+    local _, _, classId = UnitClass("player")
+    if not classId then
+        return true
+    end
+
+    return bit.band(mask, bit.lshift(1, classId - 1)) ~= 0
+end
+
+---@param mount Mount
+---@return boolean isAllowed
+function Core:IsMountRaceAllowed(mount)
+    local mask = mount.source.raceMask
+    if not mask or mask <= 0 then
+        return true
+    end
+
+    local _, _, raceId = UnitRace("player")
+    if not raceId or raceId > 11 then
+        return true
+    end
+
+    return bit.band(mask, bit.lshift(1, raceId - 1)) ~= 0
+end
+
+---@param mount Mount
+---@return boolean isAllowed
+function Core:IsMountAllowed(mount)
+    if not mount or not mount.source then
+        return false
+    end
+
+    return self:IsMountFactionAllowed(mount) and self:IsMountClassAllowed(mount) and self:IsMountRaceAllowed(mount)
+end
+
+---@param standing number|string
+---@return string
+local function GetStandingLabel(standing)
+    local standingId = tonumber(standing)
+    return (standingId and _G["FACTION_STANDING_LABEL" .. standingId]) or tostring(standing)
+end
+
+---@param factionId number
+---@param standing number|string
+---@param factionName string?
+---@return string
+local function GetReputationMessage(factionId, standing, factionName)
+    if MRP.Util.IsSecret(factionName) or not factionName then
+        factionName = MRP.Util.GetFactionStanding(factionId)
+    end
+    if MRP.Util.IsSecret(factionName) or not factionName then
+        factionName = tostring(factionId)
+    end
+    return format(L["Requires %s reputation with %s."], GetStandingLabel(standing), factionName)
+end
+
+---@class MountRequirement
+---@field type "reputation"|"profession"
+---@field met boolean
+---@field message string
+
+---@param mount Mount
+---@return MountRequirement[]
+function Core:GetMountRequirements(mount)
+    local requirements = {}
+    local source = mount and mount.source
+    if not source then
+        return requirements
+    end
+
+    local reputation = source.reputation
+    if reputation and reputation.factionId and reputation.standing then
+        local factionName = MRP.Util.GetFactionStanding(reputation.factionId)
+        local met = MRP.Util.IsReputationMet(reputation.factionId, reputation.standing)
+        table.insert(requirements, {
+            type = "reputation",
+            met = met,
+            message = GetReputationMessage(reputation.factionId, reputation.standing, factionName),
+        })
+    end
+
+    local profession = source.profession
+    if profession and profession.skillLineId then
+        -- Retail ranks are per expansion
+        local requiredRank = WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE and profession.rank or nil
+        local known, rank = MRP.Util.GetProfessionRank(profession)
+        local met = known == nil or (known == true and (requiredRank == nil or rank == nil or rank >= requiredRank))
+        local professionName = MRP.Util.GetSpellNameOrNil(profession.spellId) or tostring(profession.skillLineId)
+        table.insert(requirements, {
+            type = "profession",
+            met = met,
+            message = requiredRank and format(L["Requires %s (%d)."], professionName, requiredRank) or format(L["Requires %s."], professionName),
+        })
+    end
+
+    return requirements
+end
+
+---@param mount Mount
+---@return boolean
+function Core:IsMountObtainableNow(mount)
+    if not self:IsMountAllowed(mount) then
+        return false
+    end
+
+    if not mount.source.reputation and not mount.source.profession then
+        return true
+    end
+
+    for _, requirement in ipairs(self:GetMountRequirements(mount)) do
+        if not requirement.met then
+            return false
+        end
+    end
+
+    return true
 end
 
 function Core:IsInPvp()
@@ -148,7 +284,7 @@ function Core:IsEncounterDefeated(mount, source, difficultyId)
         return false
     end
 
-    if source.type == MRP.FilterSourceType.OpenWorld or source.type == MRP.FilterSourceType.Quest or source.type == MRP.FilterSourceType.Treasure or source.type == MRP.FilterSourceType.Vendor then
+    if MRP.IsOpenWorldSourceType(source.type) then
         local entry = MRP.Data.OPEN_WORLD[source.name]
         if not entry then
             print(string.format(L["|cffff0000[MRP]|r Unknown world boss: %s"], source.name))
@@ -251,7 +387,7 @@ function Core:GetMostSuitableDifficultyIds(step)
 
     for _, mount in ipairs(step.mounts) do
         local _, _, isCollected = MRP.Util.GetMountInfoSafe(mount)
-        if not isCollected and self:IsMountFactionAllowed(mount) then
+        if not isCollected and self:IsMountObtainableNow(mount) then
             for _, difficultyId in ipairs(MRP.Core:GetRelevantDifficultyIds(mount)) do
                 local usedDifficultyId = self:IsLegacyRaidDifficulty(difficultyId) and -1 or difficultyId
                 if not self:IsEncounterDefeated(mount, step.source, usedDifficultyId >= 0 and usedDifficultyId or nil) then
@@ -297,11 +433,20 @@ function Core:GetConditionMessage(condition)
     -- Reputation conditions: rep_<factionId>_<standing>
     local factionId, requiredStanding = condition:match("^rep_(%d+)_(%d+)$")
     if factionId then
-        factionId = tonumber(factionId)
-        local factionName = MRP.Util.GetFactionStanding(factionId) or tostring(factionId)
-        local standingNames = { [4] = FACTION_STANDING_LABEL4, [5] = FACTION_STANDING_LABEL5, [6] = FACTION_STANDING_LABEL6, [7] = FACTION_STANDING_LABEL7, [8] = FACTION_STANDING_LABEL8 }
-        local standingName = standingNames[tonumber(requiredStanding)] or requiredStanding
-        return format(L["Requires %s reputation with %s."], standingName, factionName)
+        return GetReputationMessage(tonumber(factionId), requiredStanding)
+    end
+
+    if condition == "event_darkmoon" then
+        return L["Only available during the Darkmoon Faire."]
+    end
+
+    local classTokens = condition:match("^class_(.+)$")
+    if classTokens then
+        local names = {}
+        for token in classTokens:gmatch("[^_]+") do
+            table.insert(names, LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token] or token)
+        end
+        return format(L["Only available to %s."], table.concat(names, ", "))
     end
 
     return L["condition_" .. condition]
@@ -648,7 +793,7 @@ function Core:CheckDifficultyWarning(event)
     end
 
     local step = MRP.Filter:GetCurrentStep()
-    if not step or step.source.type == MRP.FilterSourceType.WorldBoss or step.source.type == MRP.FilterSourceType.OpenWorld or step.source.type == MRP.FilterSourceType.Quest or step.source.type == MRP.FilterSourceType.Treasure or step.source.type == MRP.FilterSourceType.Vendor then
+    if not step or step.source.type == MRP.FilterSourceType.WorldBoss or MRP.IsOpenWorldSourceType(step.source.type) then
         MRP.UI:HideDifficultyWarning()
         return
     end
@@ -685,7 +830,8 @@ local timewalkingSpellIds = {
     { expansion = MRP.FilterExpansion.WarlordsOfDraenor,  spellId = 335152 },
     { expansion = MRP.FilterExpansion.Legion,             spellId = 359082 },
     { expansion = MRP.FilterExpansion.BattleForAzeroth,   spellId = 1223878 },
-    { expansion = MRP.FilterExpansion.Shadowlands,        spellId = 1256534 },
+    { expansion = MRP.FilterExpansion.Shadowlands,        spellId = 1256081 },
+    { expansion = MRP.FilterExpansion.Dragonflight,       spellId = 1305981 },
 }
 
 ---@type { [number]: boolean }?
@@ -992,6 +1138,27 @@ watcher:SetScript("OnEvent", function(_, event)
         MRP.Alert:OnZoneChanged()
     end
 end)
+
+-- Faction gates and faction portals were evaluated while the Pandaren was still Neutral
+function Core:OnNeutralFactionSelected()
+    local faction = UnitFactionGroup("player")
+    if faction ~= MRP.FilterFaction.Alliance and faction ~= MRP.FilterFaction.Horde then
+        return
+    end
+
+    MRP.Farstrider.Rebuild()
+    MRP.Filter:Apply()
+end
+
+if C_EventUtils and C_EventUtils.IsEventValid("NEUTRAL_FACTION_SELECT_RESULT") then
+    local factionWatcher = CreateFrame("Frame")
+    factionWatcher:RegisterEvent("NEUTRAL_FACTION_SELECT_RESULT")
+    factionWatcher:SetScript("OnEvent", function(_, _, success)
+        if success then
+            Core:OnNeutralFactionSelected()
+        end
+    end)
+end
 
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")

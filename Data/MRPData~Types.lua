@@ -28,7 +28,7 @@ if not MRPData.Internal then return end
 ---@class OpenWorld : BaseEntry
 ---@field questID number the questID for lockout tracking (0 = always farmable)
 ---@field mechanic string the mechanic type ("kill", "click", "interact")
----@field sourceType string? the source type ("Treasure", "Quest", "Vendor", etc.)
+---@field sourceType string? the source type ("Treasure", "Quest", "Vendor", "Profession", etc.)
 ---@field npcID number? the NPC ID for targeting (nil or 0 for non-NPC sources)
 ---@field note string? an optional note about the source
 ---@field waypoints OpenWorldWaypoint[]? additional map locations to highlight
@@ -78,6 +78,10 @@ if not MRPData.Internal then return end
 ---@field note string? an optional note for the source
 ---@field bonusRoll boolean? whether the source can be bonus rolled
 ---@field factionMask number? the faction mask for the source
+---@field classMask number? the class bit mask (bit = classID - 1) for the source
+---@field raceMask number? the race bit mask (bit = raceID - 1, races 1-11) for the source
+---@field reputation { factionId: number, standing: number }? the reputation the mount requires (standing 4-8)
+---@field profession { skillLineId: number, rank: number?, spellId: number }? the profession the mount requires
 ---@field mechanic string? the open world mechanic type ("kill", "click", "interact")
 ---@field journalEncounter JournalEncounter? the journal encounter details
 ---@field dungeonEncounter DungeonEncounter? the dungeon encounter details
@@ -90,8 +94,9 @@ if not MRPData.Internal then return end
 ---@field id number the mountID
 ---@field name string the name of the mount
 ---@field icon number the icon texture ID of the mount
----@field itemId number the itemID of the mount
+---@field itemId number the itemID of the mount (0 for spell-only mounts)
 ---@field spellId number the spellID of the mount
+---@field altItemIds number[]? other items that teach the same mount
 ---@field source MountSource the source details of the mount
 
 ---@class StepSource

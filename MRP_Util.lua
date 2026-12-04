@@ -70,6 +70,39 @@ function Util.GetSpellNameSafe(spellId)
     return Util.GetSpell(spellId):GetSpellName() or L["Spell_" .. spellId]
 end
 
+---@param spellId number
+---@return boolean? known
+function Util.IsSpellMountKnown(spellId)
+    return (C_SpellBook and C_SpellBook.IsSpellInSpellBook and C_SpellBook.IsSpellInSpellBook(spellId)) or (IsPlayerSpell and IsPlayerSpell(spellId)) or (IsSpellKnown and IsSpellKnown(spellId))
+end
+
+---@param itemId number
+---@return number count
+local function GetOwnedItemCount(itemId)
+    if C_Item and C_Item.GetItemCount then
+        return C_Item.GetItemCount(itemId, true, true, true, true) or 0
+    elseif GetItemCount then
+        return GetItemCount(itemId, true) or 0
+    end
+    return 0
+end
+
+---@param mount Mount
+---@return number? itemId the first owned item that teaches the mount
+local function FindOwnedMountItem(mount)
+    if mount.itemId and mount.itemId > 0 and GetOwnedItemCount(mount.itemId) > 0 then
+        return mount.itemId
+    end
+    if mount.altItemIds then
+        for _, itemId in ipairs(mount.altItemIds) do
+            if GetOwnedItemCount(itemId) > 0 then
+                return itemId
+            end
+        end
+    end
+    return nil
+end
+
 ---@param mount Mount
 ---@return string name
 ---@return any icon
@@ -77,7 +110,11 @@ end
 function Util.GetMountInfoSafe(mount)
     local name = mount.name or ""
     ---@type any
-    local icon = (mount.icon and mount.icon ~= 0) and mount.icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+    local icon = (mount.icon and mount.icon ~= 0) and mount.icon or nil
+    if not icon and mount.spellId then
+        icon = (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(mount.spellId)) or (GetSpellTexture and GetSpellTexture(mount.spellId))
+    end
+    icon = icon or "Interface\\Icons\\INV_Misc_QuestionMark"
     local isCollected = false
 
     if C_MountJournal and C_MountJournal.GetMountInfoByID then
@@ -88,13 +125,15 @@ function Util.GetMountInfoSafe(mount)
         if journalIcon then
             icon = journalIcon
         end
-        if journalCollected ~= nil then
+        -- Era, TBC and Forever mounts can be owned as bag items or class spells the journal may not report
+        local journalIsFinal = journalCollected or not (MRP.IS_FOREVER or WOW_PROJECT_ID == WOW_PROJECT_CLASSIC or WOW_PROJECT_ID == WOW_PROJECT_BURNING_CRUSADE_CLASSIC)
+        if journalCollected ~= nil and journalIsFinal then
             isCollected = journalCollected
             return name, icon, isCollected
         end
     end
 
-    if mount.spellId and C_SpellBook and C_SpellBook.IsSpellInSpellBook and C_SpellBook.IsSpellInSpellBook(mount.spellId) then
+    if mount.spellId and Util.IsSpellMountKnown(mount.spellId) then
         if C_Spell and C_Spell.GetSpellInfo then
             local spellInfo = C_Spell.GetSpellInfo(mount.spellId)
             if spellInfo then
@@ -105,14 +144,23 @@ function Util.GetMountInfoSafe(mount)
                     icon = spellInfo.iconID
                 end
             end
+        elseif GetSpellInfo then
+            local spellName, _, spellIcon = GetSpellInfo(mount.spellId)
+            if spellName then
+                name = spellName
+            end
+            if spellIcon then
+                icon = spellIcon
+            end
         end
         isCollected = true
     end
 
-    if not isCollected and mount.itemId and C_Item and C_Item.GetItemCount then
-        isCollected = C_Item.GetItemCount(mount.itemId, true, true, true, true) > 0
-        if isCollected then
-            local item = Util.GetItem(mount.itemId)
+    if not isCollected then
+        local ownedItemId = FindOwnedMountItem(mount)
+        if ownedItemId then
+            isCollected = true
+            local item = Util.GetItem(ownedItemId)
             local itemName = item:GetItemName()
             local itemIcon = item:GetItemIcon()
             if itemName then
@@ -144,7 +192,7 @@ end
 -- =====================================================================
 
 --- Condition types returned by GetStepConditions.
----@alias ConditionType "faction"|"warfront"|"reputation"|"holiday"|"timewalking"
+---@alias ConditionType "faction"|"warfront"|"reputation"|"holiday"|"timewalking"|"class"
 
 ---@class StepCondition
 ---@field type ConditionType
@@ -181,6 +229,88 @@ function Util.GetFactionStanding(factionId)
         local name, _, standing = GetFactionInfoByID(factionId)
         return name, standing
     end
+end
+
+---@param factionId number
+---@param requiredStanding number
+---@return boolean
+function Util.IsReputationMet(factionId, requiredStanding)
+    -- Renown factions have no standing to compare.
+    if C_Reputation and C_Reputation.IsMajorFaction and C_Reputation.IsMajorFaction(factionId) then
+        return true
+    end
+    local _, standing = Util.GetFactionStanding(factionId)
+    if Util.IsSecret(standing) or standing == nil then
+        return false
+    end
+    return standing >= requiredStanding
+end
+
+---@param spellId number?
+---@return string? name
+function Util.GetSpellNameOrNil(spellId)
+    if not spellId then
+        return nil
+    end
+    return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellId)) or (GetSpellInfo and (GetSpellInfo(spellId))) or nil
+end
+
+---@param profession { skillLineId: number, rank: number?, spellId: number }
+---@return boolean? known nil when the profession list cannot be read
+---@return number? rank
+function Util.GetProfessionRank(profession)
+    local IsSecret = Util.IsSecret
+    if GetProfessions and GetProfessionInfo then
+        local indexes = { GetProfessions() }
+        local anyIndex = false
+        for i = 1, 5 do
+            local index = indexes[i]
+            if IsSecret(index) then
+                return nil
+            end
+            if index then
+                anyIndex = true
+                local _, _, skillLevel, _, _, _, skillLine = GetProfessionInfo(index)
+                if IsSecret(skillLine) or IsSecret(skillLevel) then
+                    return nil
+                end
+                if skillLine == profession.skillLineId then
+                    return true, skillLevel
+                end
+            end
+        end
+        -- Era and TBC may expose an empty GetProfessions next to the skill lines
+        if anyIndex or not (GetNumSkillLines and GetSkillLineInfo) then
+            return false
+        end
+    end
+
+    if GetNumSkillLines and GetSkillLineInfo then
+        local professionName = Util.GetSpellNameOrNil(profession.spellId)
+        if not professionName or IsSecret(professionName) then
+            return nil
+        end
+        local anyCollapsed = false
+        for i = 1, GetNumSkillLines() do
+            local skillName, isHeader, isExpanded, skillRank = GetSkillLineInfo(i)
+            if IsSecret(skillName) or IsSecret(isHeader) or IsSecret(isExpanded) or IsSecret(skillRank) then
+                return nil
+            end
+            if isHeader then
+                if not isExpanded then
+                    anyCollapsed = true
+                end
+            elseif skillName == professionName then
+                return true, skillRank
+            end
+        end
+        if anyCollapsed then
+            return nil
+        end
+        return false
+    end
+
+    return nil
 end
 
 --- Build the list of ALL conditions that apply to a step.
@@ -221,15 +351,7 @@ function Util.GetStepConditions(step)
             condType = "reputation"
             local factionId, requiredStanding = key:match("^rep_(%d+)_(%d+)$")
             if factionId then
-                factionId = tonumber(factionId)
-                requiredStanding = tonumber(requiredStanding)
-                if C_Reputation and C_Reputation.IsMajorFaction and C_Reputation.IsMajorFaction(factionId) then
-                    -- Renown factions have no standing to compare.
-                    met = true
-                else
-                    local _, standing = Util.GetFactionStanding(factionId)
-                    met = standing ~= nil and standing >= requiredStanding
-                end
+                met = Util.IsReputationMet(tonumber(factionId), tonumber(requiredStanding))
             else
                 met = true
             end
@@ -243,6 +365,15 @@ function Util.GetStepConditions(step)
             condType = "timewalking"
             local expansion = tonumber(key:match("^timewalking_(%d+)$"))
             met = expansion ~= nil and MRP.Core:GetActiveTimewalkingMap()[expansion] or false
+        elseif key:find("^class_") then
+            condType = "class"
+            local _, classFile = UnitClass("player")
+            met = false
+            for token in key:sub(7):gmatch("[^_]+") do
+                if token == classFile then
+                    met = true
+                end
+            end
         else
             condType = "faction"
             met = true

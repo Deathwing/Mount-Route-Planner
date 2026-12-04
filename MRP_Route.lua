@@ -41,10 +41,7 @@ function Route:GetStepEntry(step)
         return MRP.Data.RAIDS[step.source.name]
     elseif step.source.type == MRP.FilterSourceType.WorldBoss then
         return MRP.Data.WORLD_BOSSES[step.source.name]
-    elseif step.source.type == MRP.FilterSourceType.OpenWorld
-        or step.source.type == MRP.FilterSourceType.Quest
-        or step.source.type == MRP.FilterSourceType.Treasure
-        or step.source.type == MRP.FilterSourceType.Vendor then
+    elseif MRP.IsOpenWorldSourceType(step.source.type) then
         return MRP.Data.OPEN_WORLD[step.source.name]
     end
     return nil

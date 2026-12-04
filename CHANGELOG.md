@@ -1,5 +1,18 @@
 # Mount Route Planner
 
+## [v2.7.0](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.7.0) (2026-12-04)
+[Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.7.0) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
+
+### New Features
+- Crafted, fished and Archaeology mounts now route to their trainer or recipe, with the skill needed.
+- Warlock and Paladin class mount quests are routed, and class-only mounts show only for that class.
+- Patch 12.1.7: the Talebound shop mounts at the Traveling Raven and the Winter Veil Greench mount.
+
+### Fixes
+- Classic versions show each vendor's real price and recognize mounts you already own.
+- Many more mounts are routed in every game version, and the other faction's vendors are hidden.
+- Reputation, race, Darkmoon Faire and Noblegarden requirements are now shown and respected.
+
 ## [v2.6.2](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.6.2) (2026-12-03)
 [Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.6.2) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
 

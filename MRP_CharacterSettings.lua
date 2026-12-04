@@ -55,6 +55,7 @@ MRP_CharacterSettings = {
             [MRP.FilterHoliday.PilgrimsBounty] = true,
             [MRP.FilterHoliday.FeastOfWinterVeil] = true,
             [MRP.FilterHoliday.PiratesDay] = true,
+            [MRP.FilterHoliday.DarkmoonFaire] = true,
             [MRP.FilterHoliday.WoWAnniversary] = true,
         },
     },

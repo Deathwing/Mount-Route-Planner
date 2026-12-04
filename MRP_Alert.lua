@@ -15,6 +15,7 @@ local alertSourceTypes = {
     [MRP.FilterSourceType.Quest] = true,
     [MRP.FilterSourceType.Treasure] = true,
     [MRP.FilterSourceType.Vendor] = true,
+    [MRP.FilterSourceType.Profession] = true,
 }
 local NEARBY_SCAN_INTERVAL = 1
 local SCAN_MACRO_NAME = "MRP_SCAN"

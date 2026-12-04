@@ -180,6 +180,9 @@ end
 function Filter:UpdateFilteredSteps()
     self.filteredSteps = {}
 
+    -- MRP.Core loads after this file; the load-time Apply runs without the mount gates
+    local canCheckMounts = MRP.Core and MRP.Core.IsMountAllowed
+
     for _, step in ipairs(MRP.Data.STEPS) do
         if step.expansion and MRP_CharacterSettings.filter.expansions[step.expansion] then
             if step.source.type and MRP_CharacterSettings.filter.sourceTypes[step.source.type] then
@@ -187,10 +190,12 @@ function Filter:UpdateFilteredSteps()
                     if MRP_CharacterSettings.filter.holidays[self:GetStepHoliday(step)] then
                         if self:FilterTimewalking(self:GetStepTimewalking(step)) then
                             for _, mount in ipairs(step.mounts) do
-                                local _, _, collected = MRP.Util.GetMountInfoSafe(mount)
-                                if MRP_CharacterSettings.filter.collectedStates[collected] then
-                                    table.insert(self.filteredSteps, step)
-                                    break
+                                if not canCheckMounts or MRP.Core:IsMountAllowed(mount) then
+                                    local _, _, collected = MRP.Util.GetMountInfoSafe(mount)
+                                    if MRP_CharacterSettings.filter.collectedStates[collected] then
+                                        table.insert(self.filteredSteps, step)
+                                        break
+                                    end
                                 end
                             end
                         end

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.6
+
+### New Features
+- Routes for profession mounts, Warlock and Paladin class quests, and the Patch 12.1.7 mounts
+
+### Fixes
+- Per-version vendor prices, owned-mount items, and faction, class, race and reputation requirements
+- Many more mounts routed in every game version, including Netherwing drakes and Forever vendor mounts
+
 ## 1.5.5
 
 ### Fixes

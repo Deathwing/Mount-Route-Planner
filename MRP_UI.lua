@@ -152,7 +152,8 @@ end
 
 local function AddDropdownCheckboxButton_FilterSourceType(level, k)
     local v = MRP.FilterSourceType[k]
-    return AddDropdownCheckboxButton(level, L["SourceType_" .. k], MRP_CharacterSettings.filter.sourceTypes[v], function(_, _, _, checked)
+    local label = (k == "Profession") and L["Profession"] or L["SourceType_" .. k]
+    return AddDropdownCheckboxButton(level, label, MRP_CharacterSettings.filter.sourceTypes[v], function(_, _, _, checked)
         MRP.Filter:SetSourceType(v, checked)
     end)
 end
@@ -166,7 +167,8 @@ end
 
 local function AddDropdownCheckboxButton_FilterHoliday(level, k)
     local v = MRP.FilterHoliday[k]
-    return AddDropdownCheckboxButton(level, L["Holiday_" .. k], MRP_CharacterSettings.filter.holidays[v], function(_, _, _, checked)
+    local label = (k == "DarkmoonFaire") and L["Darkmoon Faire"] or L["Holiday_" .. k]
+    return AddDropdownCheckboxButton(level, label, MRP_CharacterSettings.filter.holidays[v], function(_, _, _, checked)
         MRP.Filter:SetHoliday(v, checked)
     end)
 end
@@ -791,7 +793,7 @@ function UI:UpdateDisplay()
     local totalIconsForStep = 0
     for _, mount in ipairs(step.mounts) do
         local relevantDifficultyIds = MRP.Core:GetRelevantDifficultyIds(mount)
-        if #relevantDifficultyIds > 0 and MRP.Core:IsMountFactionAllowed(mount) then
+        if #relevantDifficultyIds > 0 and MRP.Core:IsMountAllowed(mount) then
             totalIconsForStep = totalIconsForStep + 1
         end
     end
@@ -801,7 +803,7 @@ function UI:UpdateDisplay()
     local index = 1
     for _, mount in ipairs(step.mounts) do
         local relevantDifficultyIds = MRP.Core:GetRelevantDifficultyIds(mount)
-        if #relevantDifficultyIds > 0 and MRP.Core:IsMountFactionAllowed(mount) then
+        if #relevantDifficultyIds > 0 and MRP.Core:IsMountAllowed(mount) then
             local name, icon, isCollected = MRP.Util.GetMountInfoSafe(mount)
 
             local defeatedMap = {}
@@ -894,6 +896,8 @@ function UI:UpdateDisplay()
                             else
                                 GameTooltip:AddLine(L["This treasure has not been looted"], 0.6, 0.6, 1)
                             end
+                        elseif sType == MRP.FilterSourceType.Profession then
+                            GameTooltip:AddLine(L["This recipe source is available"], 0.6, 1, 0.6)
                         else
                             if state.defeated then
                                 if state.onLegacyRaidDifficulty then
@@ -925,6 +929,8 @@ function UI:UpdateDisplay()
                             else
                                 GameTooltip:AddLine(format(L["%s: This treasure has not been looted"], difficultyText), 0.6, 0.6, 1)
                             end
+                        elseif sType == MRP.FilterSourceType.Profession then
+                            GameTooltip:AddLine(L["This recipe source is available"], 0.6, 1, 0.6)
                         else
                             if state.defeated then
                                 if state.onLegacyRaidDifficulty then
@@ -970,6 +976,10 @@ function UI:UpdateDisplay()
                     if #parts > 0 then
                         GameTooltip:AddLine(format(L["Cost: %s"], table.concat(parts, " + ")), 1, 1, 1)
                     end
+                end
+
+                for _, requirement in ipairs(MRP.Core:GetMountRequirements(mount)) do
+                    GameTooltip:AddLine(requirement.message, requirement.met and 0.6 or 1, requirement.met and 1 or 0.6, requirement.met and 0.6 or 0)
                 end
 
                 if mount.source.questChain and #mount.source.questChain > 0 then
@@ -1053,8 +1063,9 @@ function UI:UpdateDisplay()
                         end
                     end
                 elseif button == "RightButton" and allowRightClick and EncounterJournal_OpenJournal then
+                    local journalItemId = (mount.itemId and mount.itemId > 0) and mount.itemId or nil
                     if mount.source.journalEncounter then
-                        EncounterJournal_OpenJournal(relevantDifficultyIds[1], mount.source.journalEncounter.instanceId, mount.source.journalEncounter.id, nil, nil, mount.itemId)
+                        EncounterJournal_OpenJournal(relevantDifficultyIds[1], mount.source.journalEncounter.instanceId, mount.source.journalEncounter.id, nil, nil, journalItemId)
                     else
                         local uiMapId = mount.source.uiMapIds[1]
                         if uiMapId == 319 then
@@ -1063,7 +1074,7 @@ function UI:UpdateDisplay()
                             uiMapId = 812
                         end
 
-                        EncounterJournal_OpenJournal(relevantDifficultyIds[1], EJ_GetInstanceForMap(uiMapId), nil, nil, nil, mount.itemId)
+                        EncounterJournal_OpenJournal(relevantDifficultyIds[1], EJ_GetInstanceForMap(uiMapId), nil, nil, nil, journalItemId)
                     end
                 end
             end)
@@ -1133,6 +1144,13 @@ function UI:UpdateDisplay()
         end
     end
 
+    if conditionsMet then
+        local requirementMessage = self:GetUnmetMountRequirementMessage(step)
+        if requirementMessage then
+            frame.noteText:SetText((frame.noteText:GetText() or "") .. "\n\n|cffff9900" .. requirementMessage .. "|r")
+        end
+    end
+
     local stepName = self:GetLocalizedStepName(step)
     frame.stepText:SetText(stepName)
     if isRepeatable then
@@ -1184,7 +1202,13 @@ function UI:UpdateDisplay()
         self:ClearCurrentPathfindingData()
     end
 
-    MRP.Map:SetOpenWorldOverlay(entry, step.source.name, step.mounts)
+    local overlayMounts = {}
+    for _, mount in ipairs(step.mounts) do
+        if MRP.Core:IsMountAllowed(mount) then
+            table.insert(overlayMounts, mount)
+        end
+    end
+    MRP.Map:SetOpenWorldOverlay(entry, step.source.name, overlayMounts)
     MRP.Map:UpdateOverlay()
 
     if (MRP.Core:CanPossiblyTrashIt()) then -- REMOVE_LINE
@@ -1289,6 +1313,31 @@ function UI:UpdateCurrentPathfinding(entry)
     MRP.Core:QueueFlightDataHint(entry.mapID)
 end
 
+---@param step Step
+---@return string? message
+function UI:GetUnmetMountRequirementMessage(step)
+    local message
+    for _, mount in ipairs(step.mounts) do
+        if #MRP.Core:GetRelevantDifficultyIds(mount) > 0 and MRP.Core:IsMountAllowed(mount) then
+            local _, _, isCollected = MRP.Util.GetMountInfoSafe(mount)
+            if not isCollected then
+                if MRP.Core:IsMountObtainableNow(mount) then
+                    return nil
+                end
+                if not message then
+                    for _, requirement in ipairs(MRP.Core:GetMountRequirements(mount)) do
+                        if not requirement.met then
+                            message = requirement.message
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return message
+end
+
 ---@param mount Mount
 ---@return string|nil
 function UI:GetLocalizedSourceNote(mount)
@@ -1328,7 +1377,7 @@ function UI:GetLocalizedStepName(step)
             end
         end
 
-        if (step.source.type == MRP.FilterSourceType.OpenWorld or step.source.type == MRP.FilterSourceType.Quest or step.source.type == MRP.FilterSourceType.Treasure or step.source.type == MRP.FilterSourceType.Vendor) and mount.source.specialEncounter then
+        if MRP.IsOpenWorldSourceType(step.source.type) and mount.source.specialEncounter then
             return mount.source.specialEncounter.name
         end
 
