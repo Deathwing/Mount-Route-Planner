@@ -329,7 +329,12 @@ local function hideChannelFromChatFrames(channelName)
     for frameIndex = 1, 10 do
         local chatFrame = _G["ChatFrame" .. frameIndex]
         if chatFrame then
-            pcall(ChatFrame_RemoveChannel, chatFrame, channelName)
+            -- ChatFrame_RemoveChannel is only a deprecation fallback on newer clients.
+            if chatFrame.RemoveChannel then
+                chatFrame:RemoveChannel(channelName)
+            elseif ChatFrame_RemoveChannel then
+                ChatFrame_RemoveChannel(chatFrame, channelName)
+            end
         end
     end
 end

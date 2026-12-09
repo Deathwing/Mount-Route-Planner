@@ -1,5 +1,20 @@
 # Mount Route Planner
 
+## [v2.7.1](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.7.1) (2026-12-09)
+[Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.7.1) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
+
+### New Features
+- Routes for the Zereth Mortis Protoform mounts and profession mounts whose recipe drops from a boss.
+- More rare and open-world mounts are routed, such as Dune Scavenger and Elusive Quickhoof.
+
+### Fixes
+- Classic Era and TBC: racial mounts show the Exalted reputation other races need.
+- MoP Classic: Flying Machine and Flying Carpet trainers, and the Trial of the Crusader tribute mounts.
+- Corrected rare spawn spots, and more Brown Horse vendors in Classic versions.
+
+### Changes
+- WoW Forever: raid mounts stay hidden until raids open.
+
 ## [v2.7.0](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.7.0) (2026-12-04)
 [Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.7.0) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
 

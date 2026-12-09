@@ -130,6 +130,21 @@ function Core:IsMountClassAllowed(mount)
     return bit.band(mask, bit.lshift(1, classId - 1)) ~= 0
 end
 
+---@param mask number?
+---@return boolean
+local function IsPlayerRaceInMask(mask)
+    if not mask or mask <= 0 then
+        return false
+    end
+
+    local _, _, raceId = UnitRace("player")
+    if not raceId or raceId > 11 then
+        return false
+    end
+
+    return bit.band(mask, bit.lshift(1, raceId - 1)) ~= 0
+end
+
 ---@param mount Mount
 ---@return boolean isAllowed
 function Core:IsMountRaceAllowed(mount)
@@ -191,8 +206,7 @@ function Core:GetMountRequirements(mount)
         return requirements
     end
 
-    local reputation = source.reputation
-    if reputation and reputation.factionId and reputation.standing then
+    local function AddReputation(reputation)
         local factionName = MRP.Util.GetFactionStanding(reputation.factionId)
         local met = MRP.Util.IsReputationMet(reputation.factionId, reputation.standing)
         table.insert(requirements, {
@@ -200,6 +214,17 @@ function Core:GetMountRequirements(mount)
             met = met,
             message = GetReputationMessage(reputation.factionId, reputation.standing, factionName),
         })
+    end
+
+    local reputation = source.reputation
+    if reputation and reputation.factionId and reputation.standing then
+        AddReputation(reputation)
+    end
+
+    local racialReputation = source.racialReputation
+    if racialReputation and racialReputation.factionId and racialReputation.standing
+        and not IsPlayerRaceInMask(racialReputation.exemptRaceMask) then
+        AddReputation(racialReputation)
     end
 
     local profession = source.profession
@@ -226,7 +251,7 @@ function Core:IsMountObtainableNow(mount)
         return false
     end
 
-    if not mount.source.reputation and not mount.source.profession then
+    if not mount.source.reputation and not mount.source.racialReputation and not mount.source.profession then
         return true
     end
 

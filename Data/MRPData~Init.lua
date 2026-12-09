@@ -1,7 +1,7 @@
 -- MRPData~Init.lua
 -- local _, MRPData = ...
 
-local VERSION = 10506
+local VERSION = 10507
 
 local lib = MRPData_API
 if lib and lib.VERSION and (lib.VERSION >= VERSION or not lib.Shutdown) then return end

@@ -11,9 +11,23 @@ local GetAddOnMetadataCompat = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddO
 local CURRENT_VERSION = GetAddOnMetadataCompat(ADDON_NAME, "Version") or "v0.0.0"
 -- Only advance this when CHANGELOG_CONTENT gains new user-facing notes.
 -- Patch/data-only releases can keep the previous changelog version to suppress a new popup.
-local CHANGELOG_VERSION = "v2.7.0"
+local CHANGELOG_VERSION = "v2.7.1"
 
 local CHANGELOG_CONTENT = [[
+|cffffd200Mount Route Planner 2.7.1|r
+
+|cff00ff00What's New|r
+- Routes for the Zereth Mortis Protoform mounts and boss-drop profession recipes
+- More rare and open-world mounts are routed
+
+|cffff2020Fixes|r
+- Classic Era and TBC: racial mounts show the Exalted reputation other races need
+- MoP Classic: Flying Machine and Flying Carpet trainers, and the tribute chest mounts
+
+|cff00ff00Changes|r
+- WoW Forever: raid mounts stay hidden until raids open
+
+
 |cffffd200Mount Route Planner 2.7.0|r
 
 |cff00ff00What's New|r

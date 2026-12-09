@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.7
+
+### New Features
+- Routes for Protoform mounts, boss-drop profession recipes and more rare and open-world mounts
+
+### Fixes
+- Racial mount reputation on Classic Era and TBC, MoP Classic trainers and tribute mounts, rare spawn spots
+
+### Changes
+- WoW Forever: raid mounts hidden until raids open
+
 ## 1.5.6
 
 ### New Features

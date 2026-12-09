@@ -81,6 +81,7 @@ if not MRPData.Internal then return end
 ---@field classMask number? the class bit mask (bit = classID - 1) for the source
 ---@field raceMask number? the race bit mask (bit = raceID - 1, races 1-11) for the source
 ---@field reputation { factionId: number, standing: number }? the reputation the mount requires (standing 4-8)
+---@field racialReputation { factionId: number, standing: number, exemptRaceMask: number }? the reputation races outside exemptRaceMask need (racial mount vendors)
 ---@field profession { skillLineId: number, rank: number?, spellId: number }? the profession the mount requires
 ---@field mechanic string? the open world mechanic type ("kill", "click", "interact")
 ---@field journalEncounter JournalEncounter? the journal encounter details
