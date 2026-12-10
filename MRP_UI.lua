@@ -143,6 +143,18 @@ local function AddDropdownCheckboxButton_FilterCollectedState(level, k)
     end)
 end
 
+local collectibleTypeLabels = {
+    [MRP.FilterCollectibleType.Mount] = L["Mounts"],
+    [MRP.FilterCollectibleType.Toy] = L["Toys"],
+}
+
+local function AddDropdownCheckboxButton_FilterCollectibleType(level, k)
+    local v = MRP.FilterCollectibleType[k]
+    return AddDropdownCheckboxButton(level, collectibleTypeLabels[v], MRP_CharacterSettings.filter.collectibleTypes[v], function(_, _, _, checked)
+        MRP.Filter:SetCollectibleType(v, checked)
+    end)
+end
+
 local function AddDropdownCheckboxButton_FilterExpansion(level, k)
     local v = MRP.FilterExpansion[k]
     return AddDropdownCheckboxButton(level, _G["EXPANSION_NAME" .. v], MRP_CharacterSettings.filter.expansions[v], function(_, _, _, checked)
@@ -187,6 +199,19 @@ UIDropDownMenu_Initialize(dropdown, function(_, level, menuList)
     if level == 1 then
         for _, k in ipairs(MRP.FilterCollectedStateOrder) do
             AddDropdownCheckboxButton_FilterCollectedState(level, k)
+        end
+        local availableTypes = MRP.Filter.availableCollectibleTypes or {}
+        local availableTypeCount = 0
+        for _ in pairs(availableTypes) do
+            availableTypeCount = availableTypeCount + 1
+        end
+        if availableTypeCount > 1 then
+            UIDropDownMenu_AddSeparator(level)
+            for _, k in ipairs(MRP.FilterCollectibleTypeOrder) do
+                if availableTypes[MRP.FilterCollectibleType[k]] then
+                    AddDropdownCheckboxButton_FilterCollectibleType(level, k)
+                end
+            end
         end
         UIDropDownMenu_AddSeparator(level)
         AddDropdownMenuButton(level, L["Factions"], "FACTION_MENU")
@@ -310,6 +335,35 @@ function UI:AddPossibleInCombatWarning()
         GameTooltip:AddLine(" ")
         GameTooltip_AddErrorLine(GameTooltip, ERR_NOT_IN_COMBAT);
     end
+end
+
+-- Opened from addon code, the Toy Box can no longer use toys
+local function GetCollectionsJournalMacro(tabIndex)
+    local journal = CollectionsJournal
+    if not journal then
+        SetCVar("petJournalTab", tabIndex)
+        return "/click CollectionsMicroButton", true
+    end
+
+    local tab
+    local container = journal.TabContainer or journal
+    for _, candidate in ipairs(container.Tabs or {}) do
+        if candidate:GetID() == tabIndex then
+            tab = candidate
+        end
+    end
+    tab = tab or _G["CollectionsJournalTab" .. tabIndex]
+
+    local lines = {}
+    if not journal:IsShown() then
+        table.insert(lines, "/click CollectionsMicroButton")
+    end
+    -- Forever's side tabs are Frames, which /click cannot press
+    if tab and tab:IsObjectType("Button") and tab:GetName() then
+        table.insert(lines, "/click " .. tab:GetName())
+        return table.concat(lines, "\n"), true
+    end
+    return table.concat(lines, "\n"), container.selectedTab == tabIndex
 end
 
 local function ResetActionBtnToMacro()
@@ -652,9 +706,6 @@ end
 
 function UI:Toogle()
     if not frame:IsShown() then
-        if not C_AddOns.IsAddOnLoaded("Blizzard_Collections") then
-            C_AddOns.LoadAddOn("Blizzard_Collections")
-        end
         if not C_AddOns.IsAddOnLoaded("Blizzard_EncounterJournal") then
             C_AddOns.LoadAddOn("Blizzard_EncounterJournal")
         end
@@ -791,25 +842,27 @@ function UI:UpdateDisplay()
     local isHorde = UnitFactionGroup("player") == "Horde"
 
     local totalIconsForStep = 0
-    for _, mount in ipairs(step.mounts) do
-        local relevantDifficultyIds = MRP.Core:GetRelevantDifficultyIds(mount)
-        if #relevantDifficultyIds > 0 and MRP.Core:IsMountAllowed(mount) then
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+        local relevantDifficultyIds = MRP.Core:GetRelevantDifficultyIds(collectible)
+        if #relevantDifficultyIds > 0 and MRP.Core:IsCollectibleAllowed(collectible) then
             totalIconsForStep = totalIconsForStep + 1
         end
     end
-    local rows = totalIconsForStep > 0 and (1 + math.floor((totalIconsForStep - 1) / 8)) or 0
+    local iconsPerRow = math.max(8, math.ceil(totalIconsForStep / 2))
+    local iconSpacing = math.min(36, math.floor(360 / iconsPerRow))
+    local rows = totalIconsForStep > 0 and (totalIconsForStep > iconsPerRow and 2 or 1) or 0
     frame.noteText:SetPoint("TOP", frame.stepText, "BOTTOM", 0, -40 - (rows - 1) * 18)
 
     local index = 1
-    for _, mount in ipairs(step.mounts) do
-        local relevantDifficultyIds = MRP.Core:GetRelevantDifficultyIds(mount)
-        if #relevantDifficultyIds > 0 and MRP.Core:IsMountAllowed(mount) then
-            local name, icon, isCollected = MRP.Util.GetMountInfoSafe(mount)
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+        local relevantDifficultyIds = MRP.Core:GetRelevantDifficultyIds(collectible)
+        if #relevantDifficultyIds > 0 and MRP.Core:IsCollectibleAllowed(collectible) then
+            local name, icon, isCollected = MRP.Util.GetCollectibleInfo(collectible)
 
             local defeatedMap = {}
             local allAreDefeated = true
             for _, difficultyId in ipairs(relevantDifficultyIds) do
-                local defeated, onLegacyRaidDifficulty = MRP.Core:IsEncounterDefeatedWithLegacyRaidCheck(mount, step.source, difficultyId)
+                local defeated, onLegacyRaidDifficulty = MRP.Core:IsEncounterDefeatedWithLegacyRaidCheck(collectible, step.source, difficultyId)
                 defeatedMap[difficultyId] = { defeated = defeated, onLegacyRaidDifficulty = onLegacyRaidDifficulty }
                 if not defeated then
                     allAreDefeated = false
@@ -817,30 +870,26 @@ function UI:UpdateDisplay()
             end
 
             local mountBtn = CreateFrame("Button", nil, frame, "InsecureActionButtonTemplate")
-            mountBtn:SetSize(32, 32)
+            mountBtn:SetSize(iconSpacing - 4, iconSpacing - 4)
             do
-                -- local row = math.floor((index - 1) / 8)
-                local row = math.min(1, math.floor((index - 1) / 8))
-                -- local col = (index - 1) % 8
-                local col = index <= 8 and (index - 1) or (index - 9)
-                -- local iconsInRow = row % 2 == 0 and math.min(8, totalIconsForStep - row * 8) or math.min(9, totalIconsForStep - row * 8)
-                local iconsInRow = row == 0 and math.min(8, totalIconsForStep) or (totalIconsForStep - 8)
-                local frameWidth = frame:GetWidth()
-                local startX = (frameWidth - (iconsInRow * 36)) / 2
-                mountBtn:SetPoint("TOPLEFT", frame, "TOPLEFT", startX + col * 36, -84 - row * 36)
+                local row = index > iconsPerRow and 1 or 0
+                local col = index - 1 - row * iconsPerRow
+                local iconsInRow = row == 0 and math.min(iconsPerRow, totalIconsForStep) or (totalIconsForStep - iconsPerRow)
+                local startX = (frame:GetWidth() - (iconsInRow * iconSpacing)) / 2
+                mountBtn:SetPoint("TOPLEFT", frame, "TOPLEFT", startX + col * iconSpacing, -84 - row * iconSpacing)
             end
             mountBtn:SetNormalTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             mountBtn:SetHighlightTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             mountBtn:GetNormalTexture():SetDesaturated(allAreDefeated or isCollected)
 
-            if mount.source.note then
+            if collectible.source.note then
                 local noteIcon = mountBtn:CreateTexture(nil, "OVERLAY")
                 noteIcon:SetSize(16, 16)
                 noteIcon:SetPoint("TOPRIGHT", mountBtn, "TOPRIGHT", 4, 4)
                 noteIcon:SetTexture("Interface\\common\\help-i")
             end
 
-            local navMapId = mount.source.uiMapIds and mount.source.uiMapIds[1] or nil
+            local navMapId = collectible.source.uiMapIds and collectible.source.uiMapIds[1] or nil
             -- Interior dungeon/raid maps require the Encounter Journal, introduced per-type:
             --   Raid maps: available from Cataclysm (expansion 3+)
             --   Dungeon maps: available from Mists of Pandaria (expansion 4+)
@@ -862,17 +911,30 @@ function UI:UpdateDisplay()
                 end
             end
             local allowLeftClick = navMapId and C_Map.GetMapInfo(navMapId) ~= nil
-            local allowRightClick = EncounterJournal_OpenJournal ~= nil and ((mount.source.journalEncounter and EJ_GetInstanceInfo(mount.source.journalEncounter.instanceId)) ~= nil
-                or ((sType == MRP.FilterSourceType.Dungeon or sType == MRP.FilterSourceType.Raid or sType == MRP.FilterSourceType.WorldBoss) and mount.source.uiMapIds[1] and EJ_GetInstanceForMap and (EJ_GetInstanceForMap(mount.source.uiMapIds[1]) or 0) > 0))
-            local allowShiftLeftClick = SetCollectionsJournalShown and MountJournal_SetSelected
+            local allowRightClick = EncounterJournal_OpenJournal ~= nil and ((collectible.source.journalEncounter and EJ_GetInstanceInfo(collectible.source.journalEncounter.instanceId)) ~= nil
+                or ((sType == MRP.FilterSourceType.Dungeon or sType == MRP.FilterSourceType.Raid or sType == MRP.FilterSourceType.WorldBoss) and collectible.source.uiMapIds[1] and EJ_GetInstanceForMap and (EJ_GetInstanceForMap(collectible.source.uiMapIds[1]) or 0) > 0))
+            local allowShiftLeftClick = SetCollectionsJournalShown ~= nil and CollectionsMicroButton ~= nil
+            local journalTab
+            if collectible.isToy then
+                journalTab = COLLECTIONS_JOURNAL_TAB_INDEX_TOYS or 3
+            else
+                journalTab = COLLECTIONS_JOURNAL_TAB_INDEX_MOUNTS or 1
+            end
 
             mountBtn:SetScript("OnEnter", function()
                 ---@diagnostic disable-next-line: param-type-mismatch
                 GameTooltip:SetOwner(mountBtn, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(self:GetLocalizedBossName(mount), 1, 1, 1)
-                GameTooltip:AddLine(format(L["Mount: %s"], name or mount.name, 0.6, 1, 0.6))
-                if isCollected then
-                    GameTooltip:AddLine(L["You have collected this mount"], 1, 1, 0.6)
+                GameTooltip:AddLine(self:GetLocalizedBossName(collectible), 1, 1, 1)
+                if collectible.isToy then
+                    GameTooltip:AddLine(format(L["Toy: %s"], name or collectible.name))
+                    if isCollected then
+                        GameTooltip:AddLine(L["You have collected this toy"], 1, 1, 0.6)
+                    end
+                else
+                    GameTooltip:AddLine(format(L["Mount: %s"], name or collectible.name, 0.6, 1, 0.6))
+                    if isCollected then
+                        GameTooltip:AddLine(L["You have collected this mount"], 1, 1, 0.6)
+                    end
                 end
                 for _, difficultyId in ipairs(relevantDifficultyIds) do
                     local state = defeatedMap[difficultyId]
@@ -945,7 +1007,7 @@ function UI:UpdateDisplay()
                     end
                 end
 
-                local costs = mount.source.costs or (mount.source.cost and { mount.source.cost }) or nil
+                local costs = collectible.source.costs or (collectible.source.cost and { collectible.source.cost }) or nil
                 if costs and #costs > 0 then
                     local parts = {}
                     for _, c in ipairs(costs) do
@@ -978,15 +1040,15 @@ function UI:UpdateDisplay()
                     end
                 end
 
-                for _, requirement in ipairs(MRP.Core:GetMountRequirements(mount)) do
+                for _, requirement in ipairs(MRP.Core:GetCollectibleRequirements(collectible)) do
                     GameTooltip:AddLine(requirement.message, requirement.met and 0.6 or 1, requirement.met and 1 or 0.6, requirement.met and 0.6 or 0)
                 end
 
-                if mount.source.questChain and #mount.source.questChain > 0 then
-                    local totalSteps = #mount.source.questChain
+                if collectible.source.questChain and #collectible.source.questChain > 0 then
+                    local totalSteps = #collectible.source.questChain
                     local currentStep = totalSteps + 1
                     local currentQuestName = nil
-                    for qi, qStep in ipairs(mount.source.questChain) do
+                    for qi, qStep in ipairs(collectible.source.questChain) do
                         if not C_QuestLog.IsQuestFlaggedCompleted(qStep.questID) then
                             currentStep = qi
                             currentQuestName = qStep.name
@@ -1012,10 +1074,10 @@ function UI:UpdateDisplay()
                     GameTooltip:AddLine(L["Right-click to view in Encounter Journal"], 1, 1, 1)
                 end
                 if allowShiftLeftClick then
-                    GameTooltip:AddLine(L["Shift + Left-click to view in Mount Journal"], 1, 1, 1)
+                    GameTooltip:AddLine(collectible.isToy and L["Shift + Left-click to open the Toy Box"] or L["Shift + Left-click to view in Mount Journal"], 1, 1, 1)
                 end
 
-                local sourceNote = self:GetLocalizedSourceNote(mount)
+                local sourceNote = self:GetLocalizedSourceNote(collectible)
                 if sourceNote then
                     GameTooltip:AddLine(" ")
                     GameTooltip:AddLine(L["Note:"], 1, 1, 1)
@@ -1041,33 +1103,47 @@ function UI:UpdateDisplay()
             if #callbacks > 0 then
                 mountBtn:RegisterForClicks(unpack(callbacks))
             end
-            mountBtn:SetScript("OnClick", function(self, button)
+            mountBtn:SetAttribute("useOnKeyDown", false)
+            mountBtn:SetScript("PreClick", function(self, button)
+                local openJournal = button == "LeftButton" and allowShiftLeftClick and IsModifiedClick("SHIFT") and not InCombatLockdown()
+                local macroText, onTab
+                if openJournal then
+                    macroText, onTab = GetCollectionsJournalMacro(journalTab)
+                end
+                self.showJournalTabHint = openJournal and not onTab
+                self:SetAttribute("type", openJournal and "macro" or nil)
+                self:SetAttribute("macrotext", macroText)
+            end)
+            mountBtn:SetScript("PostClick", function(self, button)
                 if InCombatLockdown() then
                     UIErrorsFrame:OnEvent("UI_ERROR_MESSAGE", 525, ERR_NOT_IN_COMBAT)
                     return
                 end
 
-                if button == "LeftButton" and allowLeftClick then
-                    if IsModifiedClick("SHIFT") and allowShiftLeftClick then
-                        SetCollectionsJournalShown(true, COLLECTIONS_JOURNAL_TAB_INDEX_MOUNTS)
-                        MountJournal_SetSelected(mount.id, mount.spellId)
+                if button == "LeftButton" and allowShiftLeftClick and IsModifiedClick("SHIFT") then
+                    if not collectible.isToy and MountJournal_SetSelected then
+                        MountJournal_SetSelected(collectible.id, collectible.spellId)
+                    end
+                    if self.showJournalTabHint then
+                        local tabName = collectible.isToy and (TOY_BOX or L["Toys"]) or (MOUNTS or L["Mounts"])
+                        UIErrorsFrame:AddMessage(format(L["Switch to the %s tab"], tabName), 1, 0.82, 0)
+                    end
+                elseif button == "LeftButton" and allowLeftClick then
+                    if MRP.MAINLINE_API then
+                        OpenWorldMap(navMapId)
                     else
-                        if MRP.MAINLINE_API then
-                            OpenWorldMap(navMapId)
-                        else
-                            WorldMapFrame:SetShown(true)
-                            local ok = pcall(WorldMapFrame.SetMapID, WorldMapFrame, navMapId)
-                            if not ok then
-                                WorldMapFrame:SetShown(false)
-                            end
+                        WorldMapFrame:SetShown(true)
+                        local ok = pcall(WorldMapFrame.SetMapID, WorldMapFrame, navMapId)
+                        if not ok then
+                            WorldMapFrame:SetShown(false)
                         end
                     end
                 elseif button == "RightButton" and allowRightClick and EncounterJournal_OpenJournal then
-                    local journalItemId = (mount.itemId and mount.itemId > 0) and mount.itemId or nil
-                    if mount.source.journalEncounter then
-                        EncounterJournal_OpenJournal(relevantDifficultyIds[1], mount.source.journalEncounter.instanceId, mount.source.journalEncounter.id, nil, nil, journalItemId)
+                    local journalItemId = (collectible.itemId and collectible.itemId > 0) and collectible.itemId or nil
+                    if collectible.source.journalEncounter then
+                        EncounterJournal_OpenJournal(relevantDifficultyIds[1], collectible.source.journalEncounter.instanceId, collectible.source.journalEncounter.id, nil, nil, journalItemId)
                     else
-                        local uiMapId = mount.source.uiMapIds[1]
+                        local uiMapId = collectible.source.uiMapIds[1]
                         if uiMapId == 319 then
                             uiMapId = 320
                         elseif uiMapId == 814 then
@@ -1099,12 +1175,12 @@ function UI:UpdateDisplay()
         if #bestDifficulties > 0 and not tContains(bestDifficulties, GetDungeonDifficultyID()) and not tContains(bestDifficulties, MRP.MAINLINE_API and GetLegacyRaidDifficultyID() or GetRaidDifficultyID()) and not tContains(bestDifficulties, GetRaidDifficultyID()) then
             if #bestDifficulties == #instance.availableDifficultyIds then
             elseif #bestDifficulties > 1 then
-                warningText = format(L["Run the instance on any of the following difficulties to collect all mounts:\n%s"], table.concat(MRP.Util.Map(bestDifficulties, GetDifficultyInfo), ", "))
+                warningText = format(L["Run the instance on any of the following difficulties to collect everything:\n%s"], table.concat(MRP.Util.Map(bestDifficulties, GetDifficultyInfo), ", "))
                 if not isInPvP then
                     self:ShowActionSwitchDifficulty(bestDifficulties[#bestDifficulties])
                 end
             else
-                warningText = format(L["Run the instance on '%s' to collect all mounts."], GetDifficultyInfo(bestDifficulties[1]))
+                warningText = format(L["Run the instance on '%s' to collect everything."], GetDifficultyInfo(bestDifficulties[1]))
                 if not isInPvP then
                     self:ShowActionSwitchDifficulty(bestDifficulties[1])
                 end
@@ -1113,8 +1189,8 @@ function UI:UpdateDisplay()
 
         if IsInInstance() then
             local instanceId = select(8, GetInstanceInfo())
-            for _, mount in ipairs(step.mounts) do
-                if mount.source.mapId == instanceId then
+            for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+                if collectible.source.mapId == instanceId then
                     alreadyInInstance = true
                     break
                 end
@@ -1145,7 +1221,7 @@ function UI:UpdateDisplay()
     end
 
     if conditionsMet then
-        local requirementMessage = self:GetUnmetMountRequirementMessage(step)
+        local requirementMessage = self:GetUnmetRequirementMessage(step)
         if requirementMessage then
             frame.noteText:SetText((frame.noteText:GetText() or "") .. "\n\n|cffff9900" .. requirementMessage .. "|r")
         end
@@ -1163,7 +1239,8 @@ function UI:UpdateDisplay()
 
     -- For quest chains, override entry coordinates to the current quest step's location
     if entry and step.source.type == MRP.FilterSourceType.Quest then
-        local questChain = step.mounts[1] and step.mounts[1].source.questChain
+        local firstCollectible = MRP.Util.GetCollectibles(step)[1]
+        local questChain = firstCollectible and firstCollectible.source.questChain
         if questChain and #questChain > 0 then
             for _, qStep in ipairs(questChain) do
                 if not C_QuestLog.IsQuestFlaggedCompleted(qStep.questID) then
@@ -1202,13 +1279,13 @@ function UI:UpdateDisplay()
         self:ClearCurrentPathfindingData()
     end
 
-    local overlayMounts = {}
-    for _, mount in ipairs(step.mounts) do
-        if MRP.Core:IsMountAllowed(mount) then
-            table.insert(overlayMounts, mount)
+    local overlayCollectibles = {}
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+        if MRP.Core:IsCollectibleAllowed(collectible) then
+            table.insert(overlayCollectibles, collectible)
         end
     end
-    MRP.Map:SetOpenWorldOverlay(entry, step.source.name, overlayMounts)
+    MRP.Map:SetOpenWorldOverlay(entry, step.source.name, overlayCollectibles)
     MRP.Map:UpdateOverlay()
 
     if (MRP.Core:CanPossiblyTrashIt()) then -- REMOVE_LINE
@@ -1315,17 +1392,17 @@ end
 
 ---@param step Step
 ---@return string? message
-function UI:GetUnmetMountRequirementMessage(step)
+function UI:GetUnmetRequirementMessage(step)
     local message
-    for _, mount in ipairs(step.mounts) do
-        if #MRP.Core:GetRelevantDifficultyIds(mount) > 0 and MRP.Core:IsMountAllowed(mount) then
-            local _, _, isCollected = MRP.Util.GetMountInfoSafe(mount)
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+        if #MRP.Core:GetRelevantDifficultyIds(collectible) > 0 and MRP.Core:IsCollectibleAllowed(collectible) then
+            local _, _, isCollected = MRP.Util.GetCollectibleInfo(collectible)
             if not isCollected then
-                if MRP.Core:IsMountObtainableNow(mount) then
+                if MRP.Core:IsCollectibleObtainableNow(collectible) then
                     return nil
                 end
                 if not message then
-                    for _, requirement in ipairs(MRP.Core:GetMountRequirements(mount)) do
+                    for _, requirement in ipairs(MRP.Core:GetCollectibleRequirements(collectible)) do
                         if not requirement.met then
                             message = requirement.message
                             break
@@ -1338,22 +1415,26 @@ function UI:GetUnmetMountRequirementMessage(step)
     return message
 end
 
----@param mount Mount
+---@param collectible Collectible
 ---@return string|nil
-function UI:GetLocalizedSourceNote(mount)
-    if mount.source.note then
-        if mount.source.note:find("Reins of the Quantum Courser") then
+function UI:GetLocalizedSourceNote(collectible)
+    if collectible.source.note then
+        -- The localized notes are keyed by mount id
+        if collectible.isToy then
+            return collectible.source.note
+        end
+        if collectible.source.note:find("Reins of the Quantum Courser") then
             return L["SourceNote_QuantumCourser"]
         end
-        if mount.id == 250 or mount.id == 253 then
+        if collectible.id == 250 or collectible.id == 253 then
             return L["SourceNote_AllDrakesAlive"]
         end
 
-        local key = "SourceNote_" .. mount.id
+        local key = "SourceNote_" .. collectible.id
         if L[key] ~= key then
             return L[key]
         end
-        return mount.source.note
+        return collectible.source.note
     end
 
     return nil
@@ -1362,26 +1443,26 @@ end
 ---@param step Step
 ---@return string
 function UI:GetLocalizedStepName(step)
-    for _, mount in ipairs(step.mounts) do
-        if mount.source.journalEncounter then
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+        if collectible.source.journalEncounter then
             if step.source.type == MRP.FilterSourceType.WorldBoss then
-                local encounterName = EJ_GetEncounterInfo and EJ_GetEncounterInfo(mount.source.journalEncounter.id)
+                local encounterName = EJ_GetEncounterInfo and EJ_GetEncounterInfo(collectible.source.journalEncounter.id)
                 if encounterName then
                     return encounterName
                 end
             else
-                local instanceName = EJ_GetInstanceInfo and EJ_GetInstanceInfo(mount.source.journalEncounter.instanceId)
+                local instanceName = EJ_GetInstanceInfo and EJ_GetInstanceInfo(collectible.source.journalEncounter.instanceId)
                 if instanceName then
                     return instanceName
                 end
             end
         end
 
-        if MRP.IsOpenWorldSourceType(step.source.type) and mount.source.specialEncounter then
-            return mount.source.specialEncounter.name
+        if MRP.IsOpenWorldSourceType(step.source.type) and collectible.source.specialEncounter then
+            return collectible.source.specialEncounter.name
         end
 
-        local uiMapId = mount.source.uiMapIds and #mount.source.uiMapIds > 0 and mount.source.uiMapIds[#mount.source.uiMapIds] or nil
+        local uiMapId = collectible.source.uiMapIds and #collectible.source.uiMapIds > 0 and collectible.source.uiMapIds[#collectible.source.uiMapIds] or nil
         if uiMapId and EJ_GetInstanceForMap then
             local instanceId = EJ_GetInstanceForMap(uiMapId) or 0
             local instanceName = instanceId > 0 and EJ_GetInstanceInfo and EJ_GetInstanceInfo(instanceId)
@@ -1415,17 +1496,17 @@ function UI:GetLocalizedStepName(step)
     return L[key]
 end
 
----@param mount Mount
+---@param collectible Collectible
 ---@return string
-function UI:GetLocalizedBossName(mount)
-    if mount.source.journalEncounter then
-        local encounterName = EJ_GetEncounterInfo and EJ_GetEncounterInfo(mount.source.journalEncounter.id)
+function UI:GetLocalizedBossName(collectible)
+    if collectible.source.journalEncounter then
+        local encounterName = EJ_GetEncounterInfo and EJ_GetEncounterInfo(collectible.source.journalEncounter.id)
         if encounterName then
             return encounterName
         end
     end
 
-    local key = mount.source.journalEncounter and mount.source.journalEncounter.name or mount.source.dungeonEncounter and mount.source.dungeonEncounter.name or mount.source.specialEncounter and mount.source.specialEncounter.name
+    local key = collectible.source.journalEncounter and collectible.source.journalEncounter.name or collectible.source.dungeonEncounter and collectible.source.dungeonEncounter.name or collectible.source.specialEncounter and collectible.source.specialEncounter.name
     if not key then
         return L["Unknown Boss"]
     end

@@ -260,9 +260,9 @@ local function InitializeRoutePinVisuals(pin)
                 end
             end
             GameTooltip:AddLine(" ")
-            if self.tooltipMounts then
-                for _, m in ipairs(self.tooltipMounts) do
-                    local name, icon, isCollected = MRP.Util.GetMountInfoSafe(m)
+            if self.tooltipCollectibles then
+                for _, m in ipairs(self.tooltipCollectibles) do
+                    local name, icon, isCollected = MRP.Util.GetCollectibleInfo(m)
                     local iconStr = "|T" .. (icon or "Interface\\Icons\\INV_Misc_QuestionMark") .. ":16:16:0:0:64:64:0:64:0:64|t"
                     if isCollected then
                         GameTooltip:AddLine(iconStr .. "  " .. (name or m.name) .. "  |TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t", 0.5, 0.5, 0.5)
@@ -572,14 +572,14 @@ local function BuildRoutePinClusters(visibleRoute, canvasW, canvasH, currentStep
     end
 
     for _, cluster in ipairs(clusters) do
-        local seenMounts = {}
+        local seenCollectibles = {}
         local sameSourceType = cluster.members[1] and cluster.members[1].sourceType or nil
 
         cluster.allPast = true
         cluster.allUnavailable = true
         cluster.containsCurrent = false
         cluster.primaryInfo = cluster.members[1]
-        cluster.mounts = {}
+        cluster.collectibles = {}
         cluster.tooltipLines = cluster.count > 1 and {} or nil
 
         for memberIndex, info in ipairs(cluster.members) do
@@ -600,10 +600,12 @@ local function BuildRoutePinClusters(visibleRoute, canvasW, canvasH, currentStep
                 sameSourceType = nil
             end
 
-            for _, mount in ipairs(info.mounts) do
-                if not seenMounts[mount.id] then
-                    seenMounts[mount.id] = true
-                    table.insert(cluster.mounts, mount)
+            for _, collectible in ipairs(info.collectibles) do
+                -- Toy ids are item ids and can equal a mount id
+                local key = (collectible.isToy and "toy:" or "mount:") .. collectible.id
+                if not seenCollectibles[key] then
+                    seenCollectibles[key] = true
+                    table.insert(cluster.collectibles, collectible)
                 end
             end
 
@@ -661,7 +663,7 @@ local function ResetRoutePinVisuals(pin)
     pin:SetAlpha(1)
     pin.tooltipTitle = nil
     pin.tooltipLines = nil
-    pin.tooltipMounts = nil
+    pin.tooltipCollectibles = nil
     pin.tooltipWarning = nil
     pin.routeStepIndices = nil
     pin.highlightGroup = nil
@@ -1138,7 +1140,7 @@ function Map:ClearOverlay()
     end
 end
 
-function Map:SetOpenWorldOverlay(entry, sourceName, mounts)
+function Map:SetOpenWorldOverlay(entry, sourceName, collectibles)
     if not entry or (not entry.waypoints and not entry.routes) then
         openWorldOverlayData = nil
         return
@@ -1152,7 +1154,7 @@ function Map:SetOpenWorldOverlay(entry, sourceName, mounts)
         mainY = entry.y,
         routes = entry.routes,
         sourceName = sourceName,
-        mounts = mounts,
+        collectibles = collectibles,
     }
 end
 
@@ -1348,11 +1350,10 @@ function Map:UpdateOverlay()
 
     -- Phase 2: Draw open world overlay (routes or legacy waypoints; requires MRP frame open)
     if MRP.UI:IsShown() and openWorldOverlayData and MRP_Settings.showOpenWorldOverlayOnMap ~= false then
-        -- Resolve creature portrait icon from first mount
         local creatureIcon
-        local mounts = openWorldOverlayData.mounts
-        if mounts and #mounts > 0 then
-            local _, icon = MRP.Util.GetMountInfoSafe(mounts[1])
+        local overlayCollectibles = openWorldOverlayData.collectibles
+        if overlayCollectibles and #overlayCollectibles > 0 then
+            local _, icon = MRP.Util.GetCollectibleInfo(overlayCollectibles[1])
             if icon then
                 creatureIcon = icon
             end
@@ -1374,7 +1375,7 @@ function Map:UpdateOverlay()
             ApplyOpenWorldPinVisualState(pin, ROUTE_OPEN_WORLD_PIN_SIZE, creatureIcon)
             pin.tooltipTitle = openWorldOverlayData.sourceName or ""
             pin.tooltipLines = note and { note } or nil
-            pin.tooltipMounts = openWorldOverlayData.mounts
+            pin.tooltipCollectibles = openWorldOverlayData.collectibles
             pin.tooltipWarning = nil
             pin.routeStepIndices = nil
             pin:EnableMouse(true)
@@ -1521,10 +1522,10 @@ function Map:UpdateOverlay()
                 if entry then
                     local x, y = ResolveEntryToMap(entry.mapID, entry.x, entry.y, currentMapID)
                     if x and y then
-                        local mounts = {}
-                        for _, mount in ipairs(step.mounts) do
-                            if MRP.Core:IsMountAllowed(mount) then
-                                table.insert(mounts, { id = mount.id, name = mount.name, icon = mount.icon, spellId = mount.spellId, itemId = mount.itemId, altItemIds = mount.altItemIds })
+                        local collectibles = {}
+                        for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+                            if MRP.Core:IsCollectibleAllowed(collectible) then
+                                table.insert(collectibles, { id = collectible.id, name = collectible.name, icon = collectible.icon, spellId = collectible.spellId, itemId = collectible.itemId, altItemIds = collectible.altItemIds, isToy = collectible.isToy })
                             end
                         end
                         local diffWarning
@@ -1536,9 +1537,9 @@ function Map:UpdateOverlay()
                                 and not tContains(bestDifficulties, GetRaidDifficultyID()) then
                                 if entry.availableDifficultyIds and #bestDifficulties ~= #entry.availableDifficultyIds then
                                     if #bestDifficulties > 1 then
-                                        diffWarning = string.format(L["Run the instance on any of the following difficulties to collect all mounts:\n%s"], table.concat(MRP.Util.Map(bestDifficulties, GetDifficultyInfo), ", "))
+                                        diffWarning = string.format(L["Run the instance on any of the following difficulties to collect everything:\n%s"], table.concat(MRP.Util.Map(bestDifficulties, GetDifficultyInfo), ", "))
                                     else
-                                        diffWarning = string.format(L["Run the instance on '%s' to collect all mounts."], GetDifficultyInfo(bestDifficulties[1]))
+                                        diffWarning = string.format(L["Run the instance on '%s' to collect everything."], GetDifficultyInfo(bestDifficulties[1]))
                                     end
                                 end
                             end
@@ -1551,7 +1552,7 @@ function Map:UpdateOverlay()
                             sourceType = step.source.type,
                             conditionsMet = MRP.Util.AreStepConditionsMet(step),
                             conditions = MRP.Util.GetStepConditions(step),
-                            mounts = mounts,
+                            collectibles = collectibles,
                             difficultyWarning = diffWarning,
                         })
                     end
@@ -1616,7 +1617,7 @@ function Map:UpdateOverlay()
                 -- Tooltip
                 pin.tooltipTitle = cluster.tooltipTitle
                 pin.tooltipLines = cluster.tooltipLines
-                pin.tooltipMounts = cluster.mounts
+                pin.tooltipCollectibles = cluster.collectibles
                 pin.tooltipWarning = cluster.tooltipWarning
                 pin.routeStepIndices = cluster.stepIndices
 

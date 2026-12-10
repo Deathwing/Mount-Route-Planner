@@ -106,9 +106,20 @@ if not MRPData.Internal then return end
 ---@field npcID number? the npcID used for nearby detection when available
 ---@field targetName string? the exact targetable NPC name when it differs from the source/encounter name
 
+---@class Toy
+---@field id number the itemID of the toy
+---@field name string the name of the toy
+---@field icon number the icon texture ID of the toy
+---@field itemId number the itemID of the toy
+---@field source MountSource the source details of the toy
+---@field isToy boolean? set by the addon when it lists the toy among a step's collectibles
+
+---@alias Collectible Mount|Toy
+
 ---@class Step
 ---@field id number the stepID
 ---@field mounts Mount[] the list of mounts in this step
+---@field toys Toy[]? the list of toys in this step
 ---@field source StepSource the source details of the step
 ---@field expansion number the expansion of the step
 

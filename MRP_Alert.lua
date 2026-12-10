@@ -205,7 +205,7 @@ local function GetTargetNameForStep(step)
     return step.source.name
 end
 
-local function AddAlertableNameEntry(name, sourceName, targetName)
+local function AddAlertableNameEntry(name, sourceName, targetName, toyOnly)
     local normalizedName = NormalizeName(name)
     if not normalizedName or alertableNameEntries[normalizedName] then
         return
@@ -214,7 +214,27 @@ local function AddAlertableNameEntry(name, sourceName, targetName)
     alertableNameEntries[normalizedName] = {
         sourceName = sourceName,
         targetName = targetName,
+        toyOnly = toyOnly,
     }
+end
+
+--- True when every missing collectible of the step is a toy.
+---@param step Step
+---@return boolean
+local function IsToyOnlyStep(step)
+    local anyToy = false
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+        if MRP.Core:IsCollectibleAllowed(collectible) then
+            local _, _, isCollected = MRP.Util.GetCollectibleInfo(collectible)
+            if not isCollected then
+                if not collectible.isToy then
+                    return false
+                end
+                anyToy = true
+            end
+        end
+    end
+    return anyToy
 end
 
 function Alert:MarkAlertCacheDirty()
@@ -252,6 +272,7 @@ function Alert:RefreshAlertableCache()
             if IsStepAlertable(step) then
                 local entry = GetTrackedEntryForStep(step)
                 local targetName = GetTargetNameForStep(step)
+                local toyOnly = IsToyOnlyStep(step)
 
                 table.insert(alertableSteps, step)
 
@@ -259,12 +280,13 @@ function Alert:RefreshAlertableCache()
                     alertableNpcEntries[entry.npcID] = {
                         sourceName = step.source.name,
                         targetName = targetName,
+                        toyOnly = toyOnly,
                     }
                 end
 
-                AddAlertableNameEntry(step.source.name, step.source.name, targetName)
+                AddAlertableNameEntry(step.source.name, step.source.name, targetName, toyOnly)
                 if targetName and targetName ~= step.source.name then
-                    AddAlertableNameEntry(targetName, step.source.name, targetName)
+                    AddAlertableNameEntry(targetName, step.source.name, targetName, toyOnly)
                 end
             end
         end
@@ -535,8 +557,9 @@ function Alert:ShowAlert(npcName, npcID, targetName)
         return false
     end
 
+    local alertEntry = (npcID and alertableNpcEntries[npcID]) or alertableNameEntries[NormalizeName(targetName) or NormalizeName(npcName) or ""]
     alertTitle:SetText(npcName or L["Rare Found!"])
-    alertSubtitle:SetText(L["Mount source detected nearby!"])
+    alertSubtitle:SetText(alertEntry and alertEntry.toyOnly and L["Toy source detected nearby!"] or L["Mount source detected nearby!"])
     alertIcon:SetAtlas("VignetteKillElite")
     alertIcon:SetVertexColor(1, 0.82, 0, 1)
 

@@ -1,5 +1,14 @@
 # Mount Route Planner
 
+## [v2.8.0](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.8.0) (2026-12-11)
+[Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.8.0) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
+
+### New Features
+- Toys: routes now include toys you have not collected yet, in Retail, MoP, Cata and Wrath Classic and WoW Forever.
+- Toy stops cover vendors, rares, bosses, quests, treasures, reputation caches, holidays and crafted toys.
+- The filter menu can show mounts, toys or both.
+- Shift + Left-click a toy to open the Toy Box, and the rare alert also announces toy sources.
+
 ## [v2.7.1](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.7.1) (2026-12-09)
 [Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.7.1) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
 

@@ -85,6 +85,17 @@ MRP.FilterCollectedStateOrder = {
     "NotCollected"
 }
 
+---@enum FilterCollectibleType
+MRP.FilterCollectibleType = {
+    Mount = "Mount",
+    Toy = "Toy",
+}
+
+MRP.FilterCollectibleTypeOrder = {
+    "Mount",
+    "Toy"
+}
+
 ---@enum FilterFaction
 MRP.FilterFaction = {
     Neutral = "Neutral",

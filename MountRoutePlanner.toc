@@ -3,7 +3,7 @@
 ## Title-zhCN: 坐骑路线规划助手 (MRP)
 ## Title-zhTW: 坐騎路線規劃助手 (MRP)
 ## Author: Deathwing
-## Version: v2.7.1
+## Version: v2.8.0
 ## X-Website: https://github.com/Deathwing/Mount-Route-Planner
 ## X-Repository: https://github.com/Deathwing/Mount-Route-Planner
 ## X-Curse-Project-ID: 1644659
@@ -12,9 +12,9 @@
 ## LoadOnDemand: 0
 ## License: All Rights Reserved
 ## IconTexture: Interface\AddOns\MountRoutePlanner\Assets\Icon.tga
-## Notes: Plan and track your mount farming route with automatic collection scans, smart skipping, filters, waypoints, and travel-based routing.
-## Notes-zhCN: 规划和跟踪您的坐骑收集路线，支持自动扫描、智能跳过、过滤器、导航点和基于旅行的路线规划。
-## Notes-zhTW: 規劃和追蹤您的坐騎收集路線，支援自動掃描、智能跳過、過濾器、導航點和基於旅行的路線規劃。
+## Notes: Plan and track your mount and toy farming route with automatic collection scans, smart skipping, filters, waypoints, and travel-based routing.
+## Notes-zhCN: 规划和跟踪您的坐骑和玩具收集路线，支持自动扫描、智能跳过、过滤器、导航点和基于旅行的路线规划。
+## Notes-zhTW: 規劃和追蹤您的坐騎和玩具收集路線，支援自動掃描、智能跳過、過濾器、導航點和基於旅行的路線規劃。
 # UNCOMMENT_NEXT_LINE
 # ## OptionalDeps: FarstriderLib, MountRoutePlannerData
 ## SavedVariables: MRP_Settings

@@ -2,18 +2,18 @@
 
 **Mount Route Planner Data** is an optional standalone dependency package for Mount Route Planner.
 
-It contains the generated mount source and route-step data consumed by the main addon, split into its own package so the runtime addon and its datasets can be distributed independently when needed.
+It holds the mount and toy sources and route steps that Mount Route Planner uses.
 
 ### What This Package Contains
 
-* Generated mount source data
-* Generated route-step data
-* Flavor-specific datasets for Retail, Mists Classic, Cataclysm Classic, Wrath Classic, Burning Crusade Classic, and Classic Era
+* Mount and toy sources
+* Route steps
+* Data for Retail, Mists of Pandaria Classic, Cataclysm Classic, Wrath Classic, Burning Crusade Anniversary, Classic Era, and WoW Forever
 
 ### Who Should Install This
 
-* Install this package only if you are using the standalone CurseForge package layout for Mount Route Planner.
-* If your Mount Route Planner installation already includes embedded data, this package is optional and should not be installed separately.
+* Mount Route Planner downloads from CurseForge, Wago and WoWInterface already include this data, so this package is optional there.
+* Install it beside Mount Route Planner when you use the split `MountRoutePlanner.zip` from GitHub.
 
 ### What This Package Does Not Do
 

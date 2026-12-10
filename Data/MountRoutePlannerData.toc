@@ -19,6 +19,6 @@
 ## Category-ruRU: Библиотеки
 ## Category-zhCN: 函数库
 ## Category-zhTW: 函式庫
-## Version: 1.5.7
+## Version: 1.5.8
 
 MRPData_[Game].xml

@@ -11,9 +11,18 @@ local GetAddOnMetadataCompat = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddO
 local CURRENT_VERSION = GetAddOnMetadataCompat(ADDON_NAME, "Version") or "v0.0.0"
 -- Only advance this when CHANGELOG_CONTENT gains new user-facing notes.
 -- Patch/data-only releases can keep the previous changelog version to suppress a new popup.
-local CHANGELOG_VERSION = "v2.7.1"
+local CHANGELOG_VERSION = "v2.8.0"
 
 local CHANGELOG_CONTENT = [[
+|cffffd200Mount Route Planner 2.8.0|r
+
+|cff00ff00What's New|r
+- Toys: routes now include toys you have not collected yet (Retail, MoP, Cata, Wrath Classic and WoW Forever)
+- Toy stops cover vendors, rares, bosses, quests, treasures, reputation caches, holidays and crafted toys
+- The filter menu can show mounts, toys or both
+- Shift + Left-click a toy to open the Toy Box; the rare alert also announces toy sources
+
+
 |cffffd200Mount Route Planner 2.7.1|r
 
 |cff00ff00What's New|r

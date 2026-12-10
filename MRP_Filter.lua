@@ -5,6 +5,7 @@
 ---@field expansions { [FilterExpansion] : boolean } The expansion levels that are shown.
 ---@field sourceTypes { [FilterSourceType] : boolean } The sources types that are shown.
 ---@field collectedStates { [FilterCollectedState] : boolean } The collected states that are shown.
+---@field collectibleTypes { [FilterCollectibleType] : boolean } The collectible types that are shown.
 ---@field factions { [FilterFaction] : boolean } The factions that are shown.
 ---@field holidays { [FilterHoliday] : boolean } The holidays that are shown.
 
@@ -70,6 +71,26 @@ function Filter:SetCollectedState(collectedState, value)
             self:Apply()
         end
     end
+end
+
+---@param collectibleType FilterCollectibleType
+---@param value boolean
+function Filter:SetCollectibleType(collectibleType, value)
+    local collectibleTypes = MRP_CharacterSettings.filter.collectibleTypes
+    if (collectibleTypes[collectibleType] == true) ~= (value == true) then
+        collectibleTypes[collectibleType] = value == true
+        self:Apply()
+    end
+end
+
+---@param collectible Collectible
+---@return boolean
+function Filter:IsCollectibleTypeShown(collectible)
+    local collectibleTypes = MRP_CharacterSettings.filter.collectibleTypes
+    if not collectibleTypes then
+        return not collectible.isToy
+    end
+    return collectibleTypes[MRP.Util.GetCollectibleType(collectible)] == true
 end
 
 function Filter:SetFaction(faction, value)
@@ -162,9 +183,14 @@ function Filter:BuildAvailability()
     self.availableSourceTypes = {}
     self.availableFactions = {}
     self.availableHolidays = {}
+    self.availableCollectibleTypes = {}
 
     for _, step in ipairs(MRP.Data.STEPS) do
-        if step.mounts and #step.mounts > 0 then
+        local collectibles = step.mounts and MRP.Util.GetCollectibles(step)
+        if collectibles and #collectibles > 0 then
+            for _, collectible in ipairs(collectibles) do
+                self.availableCollectibleTypes[MRP.Util.GetCollectibleType(collectible)] = true
+            end
             if step.expansion then
                 self.availableExpansions[step.expansion] = true
             end
@@ -180,8 +206,8 @@ end
 function Filter:UpdateFilteredSteps()
     self.filteredSteps = {}
 
-    -- MRP.Core loads after this file; the load-time Apply runs without the mount gates
-    local canCheckMounts = MRP.Core and MRP.Core.IsMountAllowed
+    -- MRP.Core loads after this file; the load-time Apply runs without the faction, class and race gates
+    local canCheckGates = MRP.Core and MRP.Core.IsCollectibleAllowed
 
     for _, step in ipairs(MRP.Data.STEPS) do
         if step.expansion and MRP_CharacterSettings.filter.expansions[step.expansion] then
@@ -189,9 +215,15 @@ function Filter:UpdateFilteredSteps()
                 if MRP_CharacterSettings.filter.factions[self:GetStepFaction(step)] then
                     if MRP_CharacterSettings.filter.holidays[self:GetStepHoliday(step)] then
                         if self:FilterTimewalking(self:GetStepTimewalking(step)) then
-                            for _, mount in ipairs(step.mounts) do
-                                if not canCheckMounts or MRP.Core:IsMountAllowed(mount) then
-                                    local _, _, collected = MRP.Util.GetMountInfoSafe(mount)
+                            for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+                                local allowed
+                                if canCheckGates then
+                                    allowed = MRP.Core:IsCollectibleAllowed(collectible)
+                                else
+                                    allowed = self:IsCollectibleTypeShown(collectible)
+                                end
+                                if allowed then
+                                    local _, _, collected = MRP.Util.GetCollectibleInfo(collectible)
                                     if MRP_CharacterSettings.filter.collectedStates[collected] then
                                         table.insert(self.filteredSteps, step)
                                         break

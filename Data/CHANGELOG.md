@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.8
+
+### New Features
+- Toy routes for Retail, MoP, Cata and Wrath Classic and WoW Forever
+- Steps list toys next to mounts, with their faction, holiday and profession requirements
+
 ## 1.5.7
 
 ### New Features

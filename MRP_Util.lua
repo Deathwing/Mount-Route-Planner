@@ -175,6 +175,60 @@ function Util.GetMountInfoSafe(mount)
     return name, icon, isCollected
 end
 
+---@param step Step
+---@return Collectible[]
+function Util.GetCollectibles(step)
+    local toys = step.toys
+    if not toys or #toys == 0 then
+        return step.mounts
+    end
+
+    local collectibles = step.collectibles
+    if not collectibles then
+        collectibles = {}
+        for _, mount in ipairs(step.mounts) do
+            table.insert(collectibles, mount)
+        end
+        for _, toy in ipairs(toys) do
+            toy.isToy = true
+            table.insert(collectibles, toy)
+        end
+        step.collectibles = collectibles
+    end
+    return collectibles
+end
+
+---@param collectible Collectible
+---@return FilterCollectibleType
+function Util.GetCollectibleType(collectible)
+    return collectible.isToy and MRP.FilterCollectibleType.Toy or MRP.FilterCollectibleType.Mount
+end
+
+---@param collectible Collectible
+---@return string name
+---@return any icon
+---@return boolean isCollected
+function Util.GetCollectibleInfo(collectible)
+    if not collectible.isToy then
+        return Util.GetMountInfoSafe(collectible)
+    end
+
+    local name = collectible.name or ""
+    ---@type any
+    local icon = (collectible.icon and collectible.icon ~= 0) and collectible.icon or nil
+    if C_ToyBox and C_ToyBox.GetToyInfo then
+        local _, toyName, toyIcon = C_ToyBox.GetToyInfo(collectible.itemId)
+        if toyName then
+            name = toyName
+        end
+        if toyIcon then
+            icon = toyIcon
+        end
+    end
+
+    return name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", PlayerHasToy ~= nil and PlayerHasToy(collectible.itemId) == true
+end
+
 function Util.HasData()
     return MRP.Data.VERSION > 0
 end

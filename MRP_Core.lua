@@ -79,18 +79,18 @@ function Core:IsLFRDifficulty(difficultyId)
     return difficultyId == 7 or difficultyId == 17 or difficultyId == 151
 end
 
----@param mount Mount
+---@param collectible Collectible
 ---@return boolean isAllowed
-function Core:IsMountFactionAllowed(mount)
-    if not mount or not mount.source then
+function Core:IsCollectibleFactionAllowed(collectible)
+    if not collectible or not collectible.source then
         return false
     end
 
-    local factionMask = mount.source.factionMask
+    local factionMask = collectible.source.factionMask
     if factionMask == nil then
         -- Only on clients whose mount ids are journal ids
-        if C_MountJournal and C_MountJournal.GetMountInfoByID and WOW_PROJECT_ID ~= WOW_PROJECT_CLASSIC and WOW_PROJECT_ID ~= WOW_PROJECT_BURNING_CRUSADE_CLASSIC then
-            local name, _, _, _, _, _, _, isFactionSpecific, faction = C_MountJournal.GetMountInfoByID(mount.id)
+        if not collectible.isToy and C_MountJournal and C_MountJournal.GetMountInfoByID and WOW_PROJECT_ID ~= WOW_PROJECT_CLASSIC and WOW_PROJECT_ID ~= WOW_PROJECT_BURNING_CRUSADE_CLASSIC then
+            local name, _, _, _, _, _, _, isFactionSpecific, faction = C_MountJournal.GetMountInfoByID(collectible.id)
             if name and not MRP.Util.IsSecret(isFactionSpecific) and not MRP.Util.IsSecret(faction) and isFactionSpecific and faction ~= nil then
                 return (faction == 0 and "Horde" or "Alliance") == UnitFactionGroup("player")
             end
@@ -114,10 +114,10 @@ function Core:IsMountFactionAllowed(mount)
     return false
 end
 
----@param mount Mount
+---@param collectible Collectible
 ---@return boolean isAllowed
-function Core:IsMountClassAllowed(mount)
-    local mask = mount.source.classMask
+function Core:IsCollectibleClassAllowed(collectible)
+    local mask = collectible.source.classMask
     if not mask or mask <= 0 then
         return true
     end
@@ -145,10 +145,10 @@ local function IsPlayerRaceInMask(mask)
     return bit.band(mask, bit.lshift(1, raceId - 1)) ~= 0
 end
 
----@param mount Mount
+---@param collectible Collectible
 ---@return boolean isAllowed
-function Core:IsMountRaceAllowed(mount)
-    local mask = mount.source.raceMask
+function Core:IsCollectibleRaceAllowed(collectible)
+    local mask = collectible.source.raceMask
     if not mask or mask <= 0 then
         return true
     end
@@ -161,14 +161,16 @@ function Core:IsMountRaceAllowed(mount)
     return bit.band(mask, bit.lshift(1, raceId - 1)) ~= 0
 end
 
----@param mount Mount
+--- True when the collectible's type is shown and the character's faction, class and race can use it.
+---@param collectible Collectible
 ---@return boolean isAllowed
-function Core:IsMountAllowed(mount)
-    if not mount or not mount.source then
+function Core:IsCollectibleAllowed(collectible)
+    if not collectible or not collectible.source then
         return false
     end
 
-    return self:IsMountFactionAllowed(mount) and self:IsMountClassAllowed(mount) and self:IsMountRaceAllowed(mount)
+    return MRP.Filter:IsCollectibleTypeShown(collectible)
+        and self:IsCollectibleFactionAllowed(collectible) and self:IsCollectibleClassAllowed(collectible) and self:IsCollectibleRaceAllowed(collectible)
 end
 
 ---@param standing number|string
@@ -192,16 +194,16 @@ local function GetReputationMessage(factionId, standing, factionName)
     return format(L["Requires %s reputation with %s."], GetStandingLabel(standing), factionName)
 end
 
----@class MountRequirement
+---@class CollectibleRequirement
 ---@field type "reputation"|"profession"
 ---@field met boolean
 ---@field message string
 
----@param mount Mount
----@return MountRequirement[]
-function Core:GetMountRequirements(mount)
+---@param collectible Collectible
+---@return CollectibleRequirement[]
+function Core:GetCollectibleRequirements(collectible)
     local requirements = {}
-    local source = mount and mount.source
+    local source = collectible and collectible.source
     if not source then
         return requirements
     end
@@ -244,18 +246,18 @@ function Core:GetMountRequirements(mount)
     return requirements
 end
 
----@param mount Mount
+---@param collectible Collectible
 ---@return boolean
-function Core:IsMountObtainableNow(mount)
-    if not self:IsMountAllowed(mount) then
+function Core:IsCollectibleObtainableNow(collectible)
+    if not self:IsCollectibleAllowed(collectible) then
         return false
     end
 
-    if not mount.source.reputation and not mount.source.racialReputation and not mount.source.profession then
+    if not collectible.source.reputation and not collectible.source.racialReputation and not collectible.source.profession then
         return true
     end
 
-    for _, requirement in ipairs(self:GetMountRequirements(mount)) do
+    for _, requirement in ipairs(self:GetCollectibleRequirements(collectible)) do
         if not requirement.met then
             return false
         end
@@ -278,14 +280,14 @@ function Core:IsEntranceOnMap(mapId, instanceId)
     return false
 end
 
----@param mount Mount
+---@param collectible Collectible
 ---@param source StepSource
 ---@param difficultyId number?
 ---@return boolean defeated
-function Core:IsEncounterDefeated(mount, source, difficultyId)
+function Core:IsEncounterDefeated(collectible, source, difficultyId)
     if source.type == MRP.FilterSourceType.WorldBoss then
-        if mount.source.journalEncounter then
-            local expectedEncounterName = EJ_GetEncounterInfo(mount.source.journalEncounter.id)
+        if collectible.source.journalEncounter then
+            local expectedEncounterName = EJ_GetEncounterInfo(collectible.source.journalEncounter.id)
             if expectedEncounterName then
                 for i = 1, GetNumSavedWorldBosses() do
                     local encounterName = GetSavedWorldBossInfo(i)
@@ -324,14 +326,14 @@ function Core:IsEncounterDefeated(mount, source, difficultyId)
     end
 
     if source.type == MRP.FilterSourceType.Raid or source.type == MRP.FilterSourceType.Dungeon then
-        if mount.source.dungeonEncounter then
-            return C_RaidLocks.IsEncounterComplete(mount.source.dungeonEncounter.mapId, mount.source.dungeonEncounter.id, difficultyId)
+        if collectible.source.dungeonEncounter then
+            return C_RaidLocks.IsEncounterComplete(collectible.source.dungeonEncounter.mapId, collectible.source.dungeonEncounter.id, difficultyId)
         end
 
-        if mount.source.journalEncounter then
+        if collectible.source.journalEncounter then
             for i = 1, GetNumSavedInstances() do
                 local _, _, _, savedDifficultyId, locked, _, _, _, _, _, numEncounters, encounterProgress, _, instanceId = GetSavedInstanceInfo(i)
-                if instanceId == mount.source.mapId and (not difficultyId or savedDifficultyId == difficultyId) then
+                if instanceId == collectible.source.mapId and (not difficultyId or savedDifficultyId == difficultyId) then
                     if not locked then
                         return false
                     end
@@ -340,7 +342,7 @@ function Core:IsEncounterDefeated(mount, source, difficultyId)
                         return true
                     end
 
-                    local expectedEncounterName = EJ_GetEncounterInfo(mount.source.journalEncounter.id)
+                    local expectedEncounterName = EJ_GetEncounterInfo(collectible.source.journalEncounter.id)
                     if expectedEncounterName then
                         for j = 1, numEncounters do
                             local encounterName, _, isKilled = GetSavedInstanceEncounterInfo(i, j)
@@ -355,10 +357,10 @@ function Core:IsEncounterDefeated(mount, source, difficultyId)
             end
         end
 
-        if mount.source.specialEncounter then
+        if collectible.source.specialEncounter then
             for i = 1, GetNumSavedInstances() do
                 local _, _, _, savedDifficultyId, locked, _, _, _, _, _, numEncounters, encounterProgress, _, instanceId = GetSavedInstanceInfo(i)
-                if instanceId == mount.source.mapId and (not difficultyId or savedDifficultyId == difficultyId) then
+                if instanceId == collectible.source.mapId and (not difficultyId or savedDifficultyId == difficultyId) then
                     if not locked then
                         return false
                     end
@@ -378,19 +380,19 @@ function Core:IsEncounterDefeated(mount, source, difficultyId)
     return false
 end
 
----@param mount Mount
+---@param collectible Collectible
 ---@param source StepSource
 ---@param difficultyId number
 ---@return boolean defeated
 ---@return boolean onLegacyRaidDifficulty
-function Core:IsEncounterDefeatedWithLegacyRaidCheck(mount, source, difficultyId)
-    local defeated = self:IsEncounterDefeated(mount, source, difficultyId)
+function Core:IsEncounterDefeatedWithLegacyRaidCheck(collectible, source, difficultyId)
+    local defeated = self:IsEncounterDefeated(collectible, source, difficultyId)
     if defeated then
         return true, false
     end
 
     if not defeated and self:IsLegacyRaidDifficulty(difficultyId) then
-        local legacyDefeated = self:IsEncounterDefeated(mount, source, nil)
+        local legacyDefeated = self:IsEncounterDefeated(collectible, source, nil)
         if legacyDefeated then
             return true, true
         end
@@ -410,12 +412,12 @@ function Core:GetMostSuitableDifficultyIds(step)
     ---@type { [number]: number }
     local mountsPerDifficultyId = {}
 
-    for _, mount in ipairs(step.mounts) do
-        local _, _, isCollected = MRP.Util.GetMountInfoSafe(mount)
-        if not isCollected and self:IsMountObtainableNow(mount) then
-            for _, difficultyId in ipairs(MRP.Core:GetRelevantDifficultyIds(mount)) do
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+        local _, _, isCollected = MRP.Util.GetCollectibleInfo(collectible)
+        if not isCollected and self:IsCollectibleObtainableNow(collectible) then
+            for _, difficultyId in ipairs(MRP.Core:GetRelevantDifficultyIds(collectible)) do
                 local usedDifficultyId = self:IsLegacyRaidDifficulty(difficultyId) and -1 or difficultyId
-                if not self:IsEncounterDefeated(mount, step.source, usedDifficultyId >= 0 and usedDifficultyId or nil) then
+                if not self:IsEncounterDefeated(collectible, step.source, usedDifficultyId >= 0 and usedDifficultyId or nil) then
                     if not mountsPerDifficultyId[difficultyId] then
                         mountsPerDifficultyId[difficultyId] = 0
                     end
@@ -509,19 +511,19 @@ function Core:CheckCurrentStepComplete(force)
     end
 end
 
----@param mount Mount
-function Core:GetRelevantDifficultyIds(mount)
-    if mount.source.relevantDifficultyIds then
-        return mount.source.relevantDifficultyIds
+---@param collectible Collectible
+function Core:GetRelevantDifficultyIds(collectible)
+    if collectible.source.relevantDifficultyIds then
+        return collectible.source.relevantDifficultyIds
     end
 
     local relevantDifficultyIds = {}
-    for _, difficultyId in ipairs(mount.source.allowedDifficultyIds) do
+    for _, difficultyId in ipairs(collectible.source.allowedDifficultyIds) do
         if not MRP_Settings.ignoreLFRDifficulty or not self:IsLFRDifficulty(difficultyId) then
             table.insert(relevantDifficultyIds, difficultyId)
         end
     end
-    mount.source.relevantDifficultyIds = relevantDifficultyIds
+    collectible.source.relevantDifficultyIds = relevantDifficultyIds
 
     return relevantDifficultyIds
 end
@@ -775,7 +777,7 @@ function Core:CheckForDisplayUpdate(event)
         return
     end
 
-    if not (event == "MERCHANT_CLOSED" or event == "NEW_MOUNT_ADDED" or event == "UPDATE_INSTANCE_INFO" or event == "PLAYER_DIFFICULTY_CHANGED" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ZONE_CHANGED_NEW_AREA") then
+    if not (event == "MERCHANT_CLOSED" or event == "NEW_MOUNT_ADDED" or event == "NEW_TOY_ADDED" or event == "UPDATE_INSTANCE_INFO" or event == "PLAYER_DIFFICULTY_CHANGED" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ZONE_CHANGED_NEW_AREA") then
         return
     end
 
@@ -824,15 +826,15 @@ function Core:CheckDifficultyWarning(event)
     end
 
     local difficultyId, _, _, _, _, instanceId = select(3, GetInstanceInfo())
-    local anyMountWithinMap = false
-    for _, mount in ipairs(step.mounts) do
-        if mount.source.mapId == instanceId then
-            anyMountWithinMap = true
+    local anyCollectibleWithinMap = false
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+        if collectible.source.mapId == instanceId then
+            anyCollectibleWithinMap = true
             break
         end
     end
 
-    if not anyMountWithinMap or not self:IsLegacyRaidDifficulty(difficultyId) then
+    if not anyCollectibleWithinMap or not self:IsLegacyRaidDifficulty(difficultyId) then
         MRP.UI:HideDifficultyWarning()
         return
     end
@@ -923,14 +925,14 @@ function Core:FilterTimewalkingSteps()
 
     for _, step in ipairs(MRP.Data.STEPS) do
         if not activeTimewalkingMap[step.expansion] then
-            for _, mount in ipairs(step.mounts) do
+            for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
                 local newAllowedDifficultyIds = {}
-                for _, difficultyId in ipairs(mount.source.allowedDifficultyIds) do
+                for _, difficultyId in ipairs(collectible.source.allowedDifficultyIds) do
                     if difficultyId ~= 24 and difficultyId ~= 33 then
                         table.insert(newAllowedDifficultyIds, difficultyId)
                     end
                 end
-                mount.source.allowedDifficultyIds = newAllowedDifficultyIds
+                collectible.source.allowedDifficultyIds = newAllowedDifficultyIds
             end
         end
     end
@@ -1095,6 +1097,17 @@ function Core:InitializeSettings()
         end
     end
 
+    if MRP_CharacterSettings.filter.collectibleTypes == nil then
+        MRP_CharacterSettings.filter.collectibleTypes = {}
+    end
+
+    for _, collectibleTypeKey in ipairs(MRP.FilterCollectibleTypeOrder) do
+        local collectibleType = MRP.FilterCollectibleType[collectibleTypeKey]
+        if MRP_CharacterSettings.filter.collectibleTypes[collectibleType] == nil then
+            MRP_CharacterSettings.filter.collectibleTypes[collectibleType] = true
+        end
+    end
+
     if MRP_CharacterSettings.filter.factions == nil then
         MRP_CharacterSettings.filter.factions = {}
     end
@@ -1142,6 +1155,9 @@ watcher:RegisterEvent("HEARTHSTONE_BOUND")
 watcher:RegisterEvent("MERCHANT_CLOSED")
 watcher:RegisterEvent("MERCHANT_SHOW")
 watcher:RegisterEvent("NEW_MOUNT_ADDED")
+if C_EventUtils and C_EventUtils.IsEventValid("NEW_TOY_ADDED") then
+    watcher:RegisterEvent("NEW_TOY_ADDED")
+end
 watcher:RegisterEvent("PLAYER_CONTROL_GAINED")
 watcher:RegisterEvent("PLAYER_CONTROL_LOST")
 watcher:RegisterEvent("PLAYER_DIFFICULTY_CHANGED")

@@ -38,6 +38,10 @@ MRP_CharacterSettings = {
             [MRP.FilterCollectedState.Collected] = false,
             [MRP.FilterCollectedState.NotCollected] = true
         },
+        collectibleTypes = {
+            [MRP.FilterCollectibleType.Mount] = true,
+            [MRP.FilterCollectibleType.Toy] = true
+        },
         factions = {
             [MRP.FilterFaction.Neutral] = true,
             [MRP.FilterFaction.Alliance] = true,

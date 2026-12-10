@@ -152,8 +152,8 @@ end)
 ignoreLFRDifficultyToggle:SetScript("OnClick", function(self)
     MRP_Settings.ignoreLFRDifficulty = self:GetChecked()
     for _, step in ipairs(MRP.Data.STEPS) do
-        for _, mount in ipairs(step.mounts) do
-            mount.source.relevantDifficultyIds = nil
+        for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+            collectible.source.relevantDifficultyIds = nil
         end
     end
     MRP.UI:UpdateDisplay()
@@ -188,7 +188,7 @@ showRareAlertToggle.Text:SetText(L["Show Rare Alert"])
 showRareAlertToggle:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(L["Show Rare Alert"], 1, 1, 1)
-    GameTooltip:AddLine(L["Show an alert when a relevant mount source is detected nearby, including vendors."], 1, 1, 1)
+    GameTooltip:AddLine(L["Show an alert when a relevant mount or toy source is detected nearby, including vendors."], 1, 1, 1)
     GameTooltip:AddLine(L["Includes a button to target the creature."], 0.5, 1, 0.5)
     GameTooltip:AddLine(L["You can drag the popup to move it."], 0.5, 1, 0.5)
     GameTooltip:Show()
