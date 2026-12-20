@@ -31,7 +31,7 @@ jobs:
       - name: Checkout private release tooling
         uses: actions/checkout@v4
         with:
-          repository: Deathwing/Mount-Route-Planner-Internal
+          repository: Deathwing-Studios/Mount-Route-Planner-Internal
           path: playground
           token: ${{ secrets.INTERNAL_REPO_TOKEN }}
 
