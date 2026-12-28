@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.9
+
+### New Features
+- Pet routes for Retail, MoP, Cata and Wrath Classic and WoW Forever
+- Wild pet stops in Retail and MoP Classic group pets by zone and mark known spawn locations
+
+### Changes
+- More vendor prices for pets and toys
+- `MRPData_API.origin` names the addon whose copy of the data is running
+
 ## 1.5.8
 
 ### New Features

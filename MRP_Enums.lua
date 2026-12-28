@@ -46,6 +46,7 @@ MRP.FilterSourceType = {
     Treasure = "Treasure",
     Vendor = "Vendor",
     Profession = "Profession",
+    PetBattle = "PetBattle",
 }
 
 MRP.FilterSourceTypeOrder = {
@@ -56,7 +57,8 @@ MRP.FilterSourceTypeOrder = {
     "Quest",
     "Treasure",
     "Vendor",
-    "Profession"
+    "Profession",
+    "PetBattle"
 }
 
 local openWorldSourceTypes = {
@@ -65,6 +67,7 @@ local openWorldSourceTypes = {
     [MRP.FilterSourceType.Treasure] = true,
     [MRP.FilterSourceType.Vendor] = true,
     [MRP.FilterSourceType.Profession] = true,
+    [MRP.FilterSourceType.PetBattle] = true,
 }
 
 --- Whether steps of this source type keep their entry in OPEN_WORLD.
@@ -89,11 +92,13 @@ MRP.FilterCollectedStateOrder = {
 MRP.FilterCollectibleType = {
     Mount = "Mount",
     Toy = "Toy",
+    Pet = "Pet",
 }
 
 MRP.FilterCollectibleTypeOrder = {
     "Mount",
-    "Toy"
+    "Toy",
+    "Pet"
 }
 
 ---@enum FilterFaction

@@ -73,29 +73,68 @@ end
 ---@param spellId number
 ---@return boolean? known
 function Util.IsSpellMountKnown(spellId)
-    return (C_SpellBook and C_SpellBook.IsSpellInSpellBook and C_SpellBook.IsSpellInSpellBook(spellId)) or (IsPlayerSpell and IsPlayerSpell(spellId)) or (IsSpellKnown and IsSpellKnown(spellId))
+    local known = C_SpellBook and C_SpellBook.IsSpellInSpellBook and C_SpellBook.IsSpellInSpellBook(spellId)
+    if Util.IsSecret(known) then return nil end
+    if not known and IsPlayerSpell then known = IsPlayerSpell(spellId) end
+    if Util.IsSecret(known) then return nil end
+    if not known and IsSpellKnown then known = IsSpellKnown(spellId) end
+    if Util.IsSecret(known) then return nil end
+    return known == true
 end
 
----@param itemId number
----@return number count
-local function GetOwnedItemCount(itemId)
+local function HasMountItem(itemId)
+    local count
     if C_Item and C_Item.GetItemCount then
-        return C_Item.GetItemCount(itemId, true, true, true, true) or 0
+        count = C_Item.GetItemCount(itemId, true, true, true, true)
     elseif GetItemCount then
-        return GetItemCount(itemId, true) or 0
+        count = GetItemCount(itemId, true)
     end
-    return 0
+    if Util.IsSecret(count) then return nil end
+    return (count or 0) > 0
+end
+
+function Util.UsesMountFallback()
+    return MRP.IS_FOREVER or WOW_PROJECT_ID == WOW_PROJECT_CLASSIC or WOW_PROJECT_ID == WOW_PROJECT_BURNING_CRUSADE_CLASSIC
+end
+
+-- Bag and spellbook events are frequent. Refilter only if a mount's ownership changed.
+local mountItems, mountSpells, journalMounts = {}, {}, {}
+local function CheckMount(states, id, probe)
+    local owned = probe(id)
+    if owned == nil then owned = states[id] or false end
+    if Util.UsesMountFallback() and states[id] == nil then states[id] = owned end
+    return owned
+end
+
+function Util.MountOwnershipChanged(event)
+    local states, probe
+    if event == "BAG_UPDATE_DELAYED" then
+        states, probe = mountItems, HasMountItem
+    elseif event == "SPELLS_CHANGED" then
+        states, probe = mountSpells, Util.IsSpellMountKnown
+    else
+        return false
+    end
+    local changed = false
+    for id, previous in pairs(states) do
+        local owned = probe(id)
+        if owned ~= nil and previous ~= owned then
+            states[id] = owned
+            changed = true
+        end
+    end
+    return changed
 end
 
 ---@param mount Mount
 ---@return number? itemId the first owned item that teaches the mount
 local function FindOwnedMountItem(mount)
-    if mount.itemId and mount.itemId > 0 and GetOwnedItemCount(mount.itemId) > 0 then
+    if mount.itemId and mount.itemId > 0 and CheckMount(mountItems, mount.itemId, HasMountItem) then
         return mount.itemId
     end
     if mount.altItemIds then
         for _, itemId in ipairs(mount.altItemIds) do
-            if GetOwnedItemCount(itemId) > 0 then
+            if CheckMount(mountItems, itemId, HasMountItem) then
                 return itemId
             end
         end
@@ -119,21 +158,25 @@ function Util.GetMountInfoSafe(mount)
 
     if C_MountJournal and C_MountJournal.GetMountInfoByID then
         local journalName, _, journalIcon, _, _, _, _, _, _, _, journalCollected = C_MountJournal.GetMountInfoByID(mount.id)
-        if journalName then
+        if not Util.IsSecret(journalName) and journalName then
             name = journalName
         end
-        if journalIcon then
+        if not Util.IsSecret(journalIcon) and journalIcon then
             icon = journalIcon
         end
+        if Util.IsSecret(journalCollected) then
+            journalCollected = journalMounts[mount.id]
+        elseif journalCollected ~= nil then
+            journalMounts[mount.id] = journalCollected or nil
+        end
         -- Era, TBC and Forever mounts can be owned as bag items or class spells the journal may not report
-        local journalIsFinal = journalCollected or not (MRP.IS_FOREVER or WOW_PROJECT_ID == WOW_PROJECT_CLASSIC or WOW_PROJECT_ID == WOW_PROJECT_BURNING_CRUSADE_CLASSIC)
-        if journalCollected ~= nil and journalIsFinal then
+        if journalCollected ~= nil and (journalCollected or not Util.UsesMountFallback()) then
             isCollected = journalCollected
             return name, icon, isCollected
         end
     end
 
-    if mount.spellId and Util.IsSpellMountKnown(mount.spellId) then
+    if mount.spellId and CheckMount(mountSpells, mount.spellId, Util.IsSpellMountKnown) then
         if C_Spell and C_Spell.GetSpellInfo then
             local spellInfo = C_Spell.GetSpellInfo(mount.spellId)
             if spellInfo then
@@ -179,7 +222,8 @@ end
 ---@return Collectible[]
 function Util.GetCollectibles(step)
     local toys = step.toys
-    if not toys or #toys == 0 then
+    local pets = Util.SupportsPets() and step.pets or nil
+    if (not toys or #toys == 0) and (not pets or #pets == 0) then
         return step.mounts
     end
 
@@ -189,9 +233,13 @@ function Util.GetCollectibles(step)
         for _, mount in ipairs(step.mounts) do
             table.insert(collectibles, mount)
         end
-        for _, toy in ipairs(toys) do
+        for _, toy in ipairs(toys or {}) do
             toy.isToy = true
             table.insert(collectibles, toy)
+        end
+        for _, pet in ipairs(pets or {}) do
+            pet.isPet = true
+            table.insert(collectibles, pet)
         end
         step.collectibles = collectibles
     end
@@ -201,7 +249,49 @@ end
 ---@param collectible Collectible
 ---@return FilterCollectibleType
 function Util.GetCollectibleType(collectible)
-    return collectible.isToy and MRP.FilterCollectibleType.Toy or MRP.FilterCollectibleType.Mount
+    if collectible.isToy then
+        return MRP.FilterCollectibleType.Toy
+    end
+    if collectible.isPet then
+        return MRP.FilterCollectibleType.Pet
+    end
+    return MRP.FilterCollectibleType.Mount
+end
+
+local journalPets, pendingPets = {}, {}
+
+--- True when the client can tell which pets are collected.
+---@return boolean
+function Util.SupportsPets()
+    return C_PetJournal ~= nil and C_PetJournal.GetNumCollectedInfo ~= nil
+end
+
+local function ReadPetOwnership(id)
+    local count = C_PetJournal.GetNumCollectedInfo(id)
+    if Util.IsSecret(count) or type(count) ~= "number" then
+        pendingPets[id] = true
+        return false
+    end
+    journalPets[id] = count > 0 or nil
+    return true
+end
+
+-- A zero at login can be provisional. Tooltip reads must leave the route snapshot intact.
+function Util.PetOwnershipChanged(filteredPets)
+    if not Util.SupportsPets() then return false end
+    local ready = false
+    for id in pairs(pendingPets) do
+        if ReadPetOwnership(id) then
+            pendingPets[id] = nil
+            ready = true
+        end
+    end
+    if filteredPets and not ready then
+        for id, collected in pairs(filteredPets) do
+            if ReadPetOwnership(id) and (journalPets[id] == true) ~= collected then return true end
+        end
+    end
+    return ready
 end
 
 ---@param collectible Collectible
@@ -209,13 +299,30 @@ end
 ---@return any icon
 ---@return boolean isCollected
 function Util.GetCollectibleInfo(collectible)
-    if not collectible.isToy then
+    if not collectible.isToy and not collectible.isPet then
         return Util.GetMountInfoSafe(collectible)
     end
 
     local name = collectible.name or ""
     ---@type any
     local icon = (collectible.icon and collectible.icon ~= 0) and collectible.icon or nil
+    if collectible.isPet then
+        local isCollected = false
+        if Util.SupportsPets() then
+            if C_PetJournal.GetPetInfoBySpeciesID then
+                local petName, petIcon = C_PetJournal.GetPetInfoBySpeciesID(collectible.id)
+                if not Util.IsSecret(petName) and petName then
+                    name = petName
+                end
+                if not Util.IsSecret(petIcon) and petIcon then
+                    icon = petIcon
+                end
+            end
+            ReadPetOwnership(collectible.id)
+            isCollected = journalPets[collectible.id] == true
+        end
+        return name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", isCollected
+    end
     if C_ToyBox and C_ToyBox.GetToyInfo then
         local _, toyName, toyIcon = C_ToyBox.GetToyInfo(collectible.itemId)
         if toyName then
@@ -306,7 +413,11 @@ function Util.GetSpellNameOrNil(spellId)
     if not spellId then
         return nil
     end
-    return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellId)) or (GetSpellInfo and (GetSpellInfo(spellId))) or nil
+    local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellId)
+    if Util.IsSecret(name) then return nil end
+    if not name and GetSpellInfo then name = GetSpellInfo(spellId) end
+    if not Util.IsSecret(name) then return name end
+    return nil
 end
 
 ---@param profession { skillLineId: number, rank: number?, spellId: number }
@@ -345,7 +456,9 @@ function Util.GetProfessionRank(profession)
             return nil
         end
         local anyCollapsed = false
-        for i = 1, GetNumSkillLines() do
+        local count = GetNumSkillLines()
+        if IsSecret(count) or type(count) ~= "number" then return nil end
+        for i = 1, count do
             local skillName, isHeader, isExpanded, skillRank = GetSkillLineInfo(i)
             if IsSecret(skillName) or IsSecret(isHeader) or IsSecret(isExpanded) or IsSecret(skillRank) then
                 return nil

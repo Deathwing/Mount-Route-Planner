@@ -1,7 +1,8 @@
 -- MRPData~Init.lua
 -- local _, MRPData = ...
 
-local VERSION = 10508
+local addonName = ...
+local VERSION = 10509
 
 local lib = MRPData_API
 if lib and lib.VERSION and (lib.VERSION >= VERSION or not lib.Shutdown) then return end
@@ -13,6 +14,7 @@ MRPData_API = lib
 
 local internal = { frames = {}, cleanups = {}, stopped = false }
 lib.VERSION = VERSION
+lib.origin = addonName
 lib.State = lib.State or {}
 lib.Internal = internal
 

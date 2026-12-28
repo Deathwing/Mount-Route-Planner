@@ -89,9 +89,9 @@ function Core:IsCollectibleFactionAllowed(collectible)
     local factionMask = collectible.source.factionMask
     if factionMask == nil then
         -- Only on clients whose mount ids are journal ids
-        if not collectible.isToy and C_MountJournal and C_MountJournal.GetMountInfoByID and WOW_PROJECT_ID ~= WOW_PROJECT_CLASSIC and WOW_PROJECT_ID ~= WOW_PROJECT_BURNING_CRUSADE_CLASSIC then
+        if not collectible.isToy and not collectible.isPet and C_MountJournal and C_MountJournal.GetMountInfoByID and WOW_PROJECT_ID ~= WOW_PROJECT_CLASSIC and WOW_PROJECT_ID ~= WOW_PROJECT_BURNING_CRUSADE_CLASSIC then
             local name, _, _, _, _, _, _, isFactionSpecific, faction = C_MountJournal.GetMountInfoByID(collectible.id)
-            if name and not MRP.Util.IsSecret(isFactionSpecific) and not MRP.Util.IsSecret(faction) and isFactionSpecific and faction ~= nil then
+            if not MRP.Util.IsSecret(name) and name and not MRP.Util.IsSecret(isFactionSpecific) and not MRP.Util.IsSecret(faction) and isFactionSpecific and faction ~= nil then
                 return (faction == 0 and "Horde" or "Alliance") == UnitFactionGroup("player")
             end
         end
@@ -756,8 +756,32 @@ function Core:QueueFlightDataHint(stepMapId)
     end)
 end
 
+local collectionEvents = {
+    NEW_MOUNT_ADDED = true,
+    NEW_TOY_ADDED = true,
+    NEW_PET_ADDED = true,
+    PET_JOURNAL_PET_DELETED = true,
+    PET_JOURNAL_PET_RESTORED = true,
+    PET_JOURNAL_PET_REVOKED = true,
+}
+
+local petRefreshEvents = {
+    PET_JOURNAL_LIST_UPDATE = true,
+    PLAYER_REGEN_ENABLED = true,
+    ADDON_RESTRICTION_STATE_CHANGED = true,
+}
+
 ---@param event string
 function Core:CheckForDisplayUpdate(event)
+    local retryPets = petRefreshEvents[event] or event == "PLAYER_LEAVE_COMBAT" or event == "ENCOUNTER_END"
+        or event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD"
+    local checkRoute = event == "PET_JOURNAL_LIST_UPDATE" or event == "PLAYER_ENTERING_WORLD"
+    if collectionEvents[event] or MRP.Util.MountOwnershipChanged(event)
+        or (retryPets and MRP.Util.PetOwnershipChanged(checkRoute and MRP.Filter.filteredPets)) then
+        MRP.Filter:Apply()
+        return
+    end
+
     if event == "PLAYER_CONTROL_LOST" then
         if UnitOnTaxi("player") then
             MRP.Map.replanAfterFlight = true
@@ -777,7 +801,7 @@ function Core:CheckForDisplayUpdate(event)
         return
     end
 
-    if not (event == "MERCHANT_CLOSED" or event == "NEW_MOUNT_ADDED" or event == "NEW_TOY_ADDED" or event == "UPDATE_INSTANCE_INFO" or event == "PLAYER_DIFFICULTY_CHANGED" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ZONE_CHANGED_NEW_AREA") then
+    if not (event == "MERCHANT_CLOSED" or event == "UPDATE_INSTANCE_INFO" or event == "PLAYER_DIFFICULTY_CHANGED" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ZONE_CHANGED_NEW_AREA") then
         return
     end
 
@@ -1150,13 +1174,24 @@ end
 
 local watcher = CreateFrame("Frame")
 watcher:RegisterEvent("BAG_UPDATE_DELAYED")
+if MRP.Util.UsesMountFallback() then
+    watcher:RegisterEvent("SPELLS_CHANGED")
+end
 watcher:RegisterEvent("ENCOUNTER_END")
 watcher:RegisterEvent("HEARTHSTONE_BOUND")
 watcher:RegisterEvent("MERCHANT_CLOSED")
 watcher:RegisterEvent("MERCHANT_SHOW")
-watcher:RegisterEvent("NEW_MOUNT_ADDED")
-if C_EventUtils and C_EventUtils.IsEventValid("NEW_TOY_ADDED") then
-    watcher:RegisterEvent("NEW_TOY_ADDED")
+for event in pairs(collectionEvents) do
+    if event == "NEW_MOUNT_ADDED" or (C_EventUtils and C_EventUtils.IsEventValid(event)) then
+        watcher:RegisterEvent(event)
+    end
+end
+if MRP.Util.SupportsPets() then
+    for event in pairs(petRefreshEvents) do
+        if event == "PLAYER_REGEN_ENABLED" or (C_EventUtils and C_EventUtils.IsEventValid(event)) then
+            watcher:RegisterEvent(event)
+        end
+    end
 end
 watcher:RegisterEvent("PLAYER_CONTROL_GAINED")
 watcher:RegisterEvent("PLAYER_CONTROL_LOST")
@@ -1171,6 +1206,7 @@ watcher:SetScript("OnEvent", function(_, event)
     Core:CheckForPathfindingWarnings(event)
     Core:CheckRaidInfo(event)
     Core:CheckForDisplayUpdate(event)
+    if petRefreshEvents[event] then return end
     Core:CheckForTrashItInfo(event) -- REMOVE_LINE
     Core:CheckDifficultyWarning(event)
     Core:CheckCurrentStepComplete(false)
@@ -1242,6 +1278,11 @@ f:SetScript("OnEvent", function()
     end                                                                 -- REMOVE_LINE
 end)
 
+local waypointKeys = {}
+for key, value in pairs(MRP.WaypointSystem) do
+    waypointKeys[value] = key
+end
+
 function Core:HandleSlashCommand(msg)
     local args = {}
     for word in msg:gmatch("%S+") do
@@ -1265,15 +1306,9 @@ function Core:HandleSlashCommand(msg)
         print(L["|cffffcc00[MRP]|r /mrp tomtom is deprecated. Use /mrp waypoint none|waypoint|tomtom instead."])
         MRP_Settings.waypointSystem = (arg1 == "on") and MRP.WaypointSystem.TomTom or MRP.WaypointSystem.Waypoint
         print(string.format(L["|cff00ff00[MRP]|r Waypoint system is now: %s"], L["WaypointSystem_" .. (arg1 == "on" and "TomTom" or "Waypoint")]))
-    elseif cmd == "waypoint" and (arg1 == "none" or arg1 == "waypoint" or arg1 == "tomtom") then
-        if arg1 == "none" then
-            MRP_Settings.waypointSystem = MRP.WaypointSystem.None
-        elseif arg1 == "waypoint" then
-            MRP_Settings.waypointSystem = MRP.WaypointSystem.Waypoint
-        else
-            MRP_Settings.waypointSystem = MRP.WaypointSystem.TomTom
-        end
-        local key = arg1:sub(1, 1):upper() .. arg1:sub(2)
+    elseif cmd == "waypoint" and waypointKeys[arg1] then
+        local key = waypointKeys[arg1]
+        MRP_Settings.waypointSystem = MRP.WaypointSystem[key]
         print(string.format(L["|cff00ff00[MRP]|r Waypoint system is now: %s"], L["WaypointSystem_" .. key]))
     elseif cmd == "changelog" then
         if MRP.Changelog then
@@ -1293,7 +1328,7 @@ function Core:HandleSlashCommand(msg)
     else
         print(L["|cffffd200Usage:|r"])
         print(L[" - /mrp → Toggle Mount Route Planner UI"])
-        print(L[" - /mrp reset → Clears current progress and steps"])
+        print(L[" - /mrp reset → Return to the first step"])
         print(L[" - /mrp settings → Open addon settings"])
         print(L[" - /mrp waypoint none|waypoint|tomtom → Choose the waypoint system"])
         print(L[" - /mrp tomtom on|off → (Deprecated) Use /mrp waypoint instead"])

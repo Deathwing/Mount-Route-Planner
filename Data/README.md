@@ -1,38 +1,28 @@
 # Mount Route Planner Data
 
-**Mount Route Planner Data** is an optional standalone dependency package for Mount Route Planner.
+Update the mount, toy and pet sources and route steps used by [Mount Route Planner](https://www.curseforge.com/wow/addons/mount-route-planner). The main addon uses this information to plan your next trip.
 
-It holds the mount and toy sources and route steps that Mount Route Planner uses.
+## Quick start
 
-### What This Package Contains
+CurseForge, Wago and WoWInterface downloads of the main addon already include this data. Install this package separately for updates between planner releases or to complete a split GitHub install.
 
-* Mount and toy sources
-* Route steps
-* Data for Retail, Mists of Pandaria Classic, Cataclysm Classic, Wrath Classic, Burning Crusade Anniversary, Classic Era, and WoW Forever
+## Installation
 
-### Who Should Install This
+1. Install [Mount Route Planner](https://www.curseforge.com/wow/addons/mount-route-planner). For a split install from [GitHub Releases](https://github.com/Deathwing/Mount-Route-Planner/releases), download `MountRoutePlanner.zip`, `MountRoutePlannerData.zip`, `FarstriderLib.zip` and `FarstriderLibData.zip`.
+2. Extract the folders side by side in `Interface/AddOns`. For a data-only update, replace the `MountRoutePlannerData` folder with the one from `MountRoutePlannerData.zip`.
+3. Restart the game and use `/mrp versions` to check the installed copies. The main addon and data package have independent version numbers.
 
-* Mount Route Planner downloads from CurseForge, Wago and WoWInterface already include this data, so this package is optional there.
-* Install it beside Mount Route Planner when you use the split `MountRoutePlanner.zip` from GitHub.
+`MountRoutePlanner_Bundled.zip` contains all four folders. `MountRoutePlanner_Embedded.zip` includes the data inside the main addon. This package has no separate window, commands or minimap button.
 
-### What This Package Does Not Do
+## Supported clients and languages
 
-* No UI
-* No slash commands
-* No minimap button
-* No standalone functionality without the main Mount Route Planner addon
+- **Retail, Mists of Pandaria Classic, Cataclysm Classic, Wrath Classic and WoW Forever** include mount, toy and pet sources.
+- **TBC Anniversary and Classic Era** include mount sources.
 
-### Installation
+The main addon provides the interface in English, German, Russian, Simplified Chinese and Traditional Chinese. Some text falls back to English.
 
-For standalone dependency installs only:
+## Help and feedback
 
-1. Install **Mount Route Planner**.
-2. Install **Mount Route Planner Data**.
-3. Start the game and enable both addons.
+For a missing source or an incorrect step, share the mount, toy or pet, your client and the output of `/mrp versions` on [Discord](https://discord.gg/TrJFGcah7z).
 
-Keeping both packages on matching versions is recommended.
-
-### Support and Feedback
-
-Have a question, found a bug, or want to suggest a feature?
-Join our community on [Discord](https://discord.gg/TrJFGcah7z) and connect with other collectors and addon users.
+[Planner guide](https://github.com/Deathwing/Mount-Route-Planner#readme) · [Data changelog](https://github.com/Deathwing/Mount-Route-Planner/blob/main/Data/CHANGELOG.md) · [FarstriderLib](https://www.curseforge.com/wow/addons/farstriderlib) · [FarstriderLib Data](https://www.curseforge.com/wow/addons/farstriderlib-data)

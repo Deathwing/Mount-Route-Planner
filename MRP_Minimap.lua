@@ -14,6 +14,7 @@ minimapButton:SetNormalTexture("Interface\\AddOns\\MountRoutePlanner\\Assets\\Ic
 minimapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
 minimapButton:SetMovable(true)
+minimapButton:SetClampedToScreen(true)
 minimapButton:EnableMouse(true)
 minimapButton:RegisterForDrag("LeftButton")
 minimapButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -23,6 +24,13 @@ minimapButton:SetScript("OnDragStart", function(self)
 end)
 minimapButton:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
+    local left, top = self:GetLeft(), self:GetTop()
+    local mapLeft, mapTop = Minimap:GetLeft(), Minimap:GetTop()
+    if MRP_Settings and left and top and mapLeft and mapTop then
+        MRP_Settings.minimapOffsetX = left - mapLeft
+        MRP_Settings.minimapOffsetY = top - mapTop
+        MRP.Minimap:Refresh()
+    end
 end)
 
 minimapButton:SetScript("OnClick", function(_, button)
@@ -46,13 +54,20 @@ minimapButton:SetScript("OnLeave", function()
     GameTooltip:Hide()
 end)
 
-minimapButton:SetScript("OnUpdate", function()
+local routeWatcher = CreateFrame("Frame", nil, UIParent)
+routeWatcher:SetScript("OnUpdate", function()
     if MRP.UI then
         MRP.UI:CheckCurrentPathfindingStep()
     end
 end)
 
 function MRP.Minimap:Refresh()
+    local x = MRP_Settings and MRP_Settings.minimapOffsetX
+    local y = MRP_Settings and MRP_Settings.minimapOffsetY
+    minimapButton:ClearAllPoints()
+    minimapButton:SetPoint("TOPLEFT", Minimap, "TOPLEFT",
+        type(x) == "number" and math.abs(x) < 10000 and x or 0,
+        type(y) == "number" and math.abs(y) < 10000 and y or 0)
     if MRP_Settings and MRP_Settings.hideMinimapButton then
         minimapButton:Hide()
     else

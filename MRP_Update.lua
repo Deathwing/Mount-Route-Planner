@@ -3,6 +3,7 @@
 
 local Update = {}
 MRP.Update = Update
+local L = MRP.L
 
 local PREFIX = "MRPVER1"
 local ANNOUNCE_COOLDOWN = 120
@@ -100,14 +101,14 @@ local function createSourceFrame()
 
     local title = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOP", 0, -22)
-    title:SetText("Mount Route Planner Updates")
+    title:SetText(L["Mount Route Planner Updates"])
     frame.title = title
 
     local description = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     description:SetPoint("TOP", title, "BOTTOM", 0, -10)
     description:SetWidth(frame_width - 50)
     description:SetJustifyH("CENTER")
-    description:SetText("Choose an official download source, then copy the selected address.")
+    description:SetText(L["Choose an official download source, then copy the selected address."])
 
     -- top margin + title + gap + description + gap + grid + gap + address box + bottom margin
     frame:SetHeight(22 + title:GetStringHeight() + 10 + description:GetStringHeight() + 20
@@ -144,12 +145,29 @@ local function createSourceFrame()
     return frame
 end
 
+function Update:IsVisible()
+    return sourceFrame ~= nil and sourceFrame:IsShown()
+end
+
+-- Share visibility only. Each addon keeps its own retry timer and manual commands.
+_G.DeathwingStudiosNotices = _G.DeathwingStudiosNotices or {}
+_G.DeathwingStudiosNotices.MountRoutePlanner = function()
+    return Update:IsVisible() or MRP.Changelog and MRP.Changelog:IsVisible()
+end
+
+function Update:IsAnyNoticeShown()
+    for _, shown in pairs(_G.DeathwingStudiosNotices) do
+        if shown() then return true end
+    end
+    return false
+end
+
 function Update:Show(newVersion)
     if not sourceFrame then sourceFrame = createSourceFrame() end
     if newVersion then
-        sourceFrame.title:SetText("Mount Route Planner " .. tostring(newVersion) .. " is available")
+        sourceFrame.title:SetText(string.format(L["Mount Route Planner %s is available"], newVersion))
     else
-        sourceFrame.title:SetText("Mount Route Planner Updates - " .. getVersion())
+        sourceFrame.title:SetText(string.format(L["Mount Route Planner Updates - %s"], getVersion()))
     end
     sourceFrame:Show()
     sourceFrame:Raise()
@@ -177,7 +195,7 @@ tryShowPendingUpdate = function()
         scheduleRetry(5)
         return
     end
-    if MRP.Changelog and MRP.Changelog:IsVisible() then
+    if Update:IsAnyNoticeShown() then
         scheduleRetry(2)
         return
     end
@@ -218,34 +236,62 @@ function Update:PrintVersions()
     local getMetadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
     local isLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
 
-    local embeds = ", " .. (getMetadata("MountRoutePlanner", "X-Embeds") or "") .. ","
+    local getInfo = C_AddOns and C_AddOns.GetAddOnInfo or GetAddOnInfo
+    local embeds = {}
+    for name in (getMetadata("MountRoutePlanner", "X-Embeds") or ""):gmatch("[^,%s]+") do
+        embeds[name] = true
+    end
+    local function isSameVersion(runtimeVersion, version)
+        local tocVersion = tostring(version or ""):gsub("^v", "")
+        return tostring(runtimeVersion) == tocVersion or formatVersion(runtimeVersion) == tocVersion
+    end
     local function printCompanion(label, addonName, api, runtimeVersion)
         local version = getMetadata(addonName, "Version")
-        local standaloneLoaded = version and isLoaded and isLoaded(addonName)
-        local embedded = embeds:find(", " .. addonName .. ",", 1, true) ~= nil
-        if runtimeVersion then
-            local tocVersion = tostring(version or ""):gsub("^v", "")
-            -- Copies from before the handover have no Shutdown and always stay active.
-            local legacy = standaloneLoaded and type(api) == "table" and not api.Shutdown
-            local isStandalone = legacy or (standaloneLoaded and (tostring(runtimeVersion) == tocVersion or formatVersion(runtimeVersion) == tocVersion))
-            local note = ""
-            if isStandalone then
-                note = " |cff999999(standalone)|r"
-            elseif standaloneLoaded then
-                note = " |cff999999(" .. (embedded and "embedded in Mount Route Planner" or "another addon's copy") .. "; standalone " .. formatVersion(tonumber(version) or version) .. " superseded)|r"
-            elseif type(api) == "table" and not api.Shutdown then
-                note = " |cff999999(another addon's older copy)|r"
-            elseif embedded then
-                note = " |cff999999(embedded in Mount Route Planner)|r"
-            end
-            local shown = legacy and formatVersion(tonumber(version) or version) or formatVersion(runtimeVersion)
-            print("  " .. label .. ": |cffffffff" .. shown .. "|r" .. note)
-        elseif version then
-            print("  " .. label .. ": |cffffffff" .. formatVersion(tonumber(version) or version) .. "|r |cff999999(installed, disabled)|r")
+        local standaloneLoaded = isLoaded and isLoaded(addonName)
+        local installed, reason
+        if getInfo then
+            local addon, _, _, _, why = getInfo(addonName)
+            installed, reason = addon, why
         end
+        local embedded = embeds[addonName]
+        local status
+        if runtimeVersion then
+            local origin = type(api) == "table" and api.origin
+            local same = standaloneLoaded and (isSameVersion(runtimeVersion, version))
+            local standalone = origin == addonName
+            if standalone then
+                status = L["standalone"]
+            elseif origin == "MountRoutePlanner" then
+                status = embedded and L["embedded in Mount Route Planner"] or L["development copy"]
+            elseif origin then
+                status = string.format(L["embedded in %s"], origin)
+            else
+                status = L["source unknown"]
+            end
+            if not standalone and version and (origin or not same) then
+                local state = standaloneLoaded and L["superseded"] or reason == "DISABLED" and L["disabled"] or L["not loaded"]
+                status = string.format(L["%s; standalone %s %s"], status, formatVersion(tonumber(version) or version), state)
+            end
+        elseif standaloneLoaded then
+            status = L["loaded, data unavailable"]
+        elseif reason == "DISABLED" then
+            status = L["installed, disabled"]
+        elseif reason == "DEMAND_LOADED" then
+            status = L["loads when needed"]
+        elseif installed or version or embedded then
+            status = L["installed, not loaded"]
+        else
+            print("  " .. label .. ": " .. L["not installed"])
+            return
+        end
+        local shown = version or L["Unknown version"]
+        if runtimeVersion then
+            shown = runtimeVersion
+        end
+        print("  " .. label .. ": |cffffffff" .. formatVersion(tonumber(shown) or shown) .. "|r |cff999999(" .. status .. ")|r")
     end
 
-    print("|cffffd200Mount Route Planner versions|r")
+    print("|cffffd200" .. L["Mount Route Planner versions"] .. "|r")
 
     local mainVersion = getVersion()
     print("  Mount Route Planner: |cffffffff" .. mainVersion .. "|r")

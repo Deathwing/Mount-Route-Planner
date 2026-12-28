@@ -11,9 +11,24 @@ local GetAddOnMetadataCompat = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddO
 local CURRENT_VERSION = GetAddOnMetadataCompat(ADDON_NAME, "Version") or "v0.0.0"
 -- Only advance this when CHANGELOG_CONTENT gains new user-facing notes.
 -- Patch/data-only releases can keep the previous changelog version to suppress a new popup.
-local CHANGELOG_VERSION = "v2.8.0"
+local CHANGELOG_VERSION = "v2.9.0"
 
 local CHANGELOG_CONTENT = [[
+|cffffd200Mount Route Planner 2.9.0|r
+
+|cff00ff00What's New|r
+- Plan routes for missing pets on Retail, MoP, Cata, Wrath Classic and WoW Forever
+- Find pets from vendors, drops, quests, treasures, dungeon and raid bosses and holiday events
+- Retail and MoP Classic group wild pets by zone and mark known spawn locations on the map
+- Filter by mounts, toys and pets, and get nearby alerts for pet sources
+
+|cffff2020Fixes|r
+- The minimap button stays where you drag it, and world map pins are back on MoP Classic
+
+|cff00ff00Changes|r
+- Vendor tooltips show more prices and flag absent holiday vendors. Popups wait until you’re resting
+
+
 |cffffd200Mount Route Planner 2.8.0|r
 
 |cff00ff00What's New|r
@@ -210,10 +225,10 @@ end
 
 local function GetVersionLabelText()
     if CURRENT_VERSION == CHANGELOG_VERSION then
-        return string.format("Version %s", CHANGELOG_VERSION)
+        return string.format(L["Version %s"], CHANGELOG_VERSION)
     end
 
-    return string.format("Addon %s - Notes through %s", CURRENT_VERSION, CHANGELOG_VERSION)
+    return string.format(L["Addon %s - Notes through %s"], CURRENT_VERSION, CHANGELOG_VERSION)
 end
 
 local function RefreshContentLayout(frame)
@@ -351,21 +366,21 @@ function Changelog:Show()
     local frame = CreateChangelogFrame()
     frame:Show()
     frame:Raise()
+    MarkCurrentVersionsSeen()
 end
 
 function Changelog:IsVisible()
     return changelogFrame ~= nil and changelogFrame:IsShown()
 end
 
+local waiting
 function Changelog:CheckShowOnLogin()
-    if not MRP_Settings then
+    if not MRP_Settings or waiting then
         return
     end
 
     local lastSeenChangelogVersion = GetLastSeenChangelogVersion()
     local lastChangelogVersion = MRP_Settings.lastChangelogVersion
-
-    MarkCurrentVersionsSeen()
 
     if lastChangelogVersion == CHANGELOG_VERSION then
         return
@@ -378,13 +393,19 @@ function Changelog:CheckShowOnLogin()
     -- Only show the changelog while resting (inn/city). Showing it out in the
     -- open world is intrusive, so defer and retry until the player is resting.
     local function showWhenResting()
-        if InCombatLockdown() or not IsResting() then
+        if GetLastSeenChangelogVersion() == CHANGELOG_VERSION or MRP_Settings.lastChangelogVersion == CHANGELOG_VERSION then
+            waiting = nil
+            return
+        end
+        if InCombatLockdown() or not IsResting() or MRP.Update and MRP.Update:IsAnyNoticeShown() then
             C_Timer.After(5, showWhenResting)
             return
         end
+        waiting = nil
         if MRP.Changelog then
             MRP.Changelog:Show()
         end
     end
+    waiting = true
     C_Timer.After(3, showWhenResting)
 end

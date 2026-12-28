@@ -37,6 +37,32 @@ local ROUTE_PIN_FRAME_LEVEL_OFFSET = 30
 local overlayLineFrame = nil
 local overlayArrowFrame = nil
 
+local ROUTE_PIN_FRAME_LEVEL_TYPES = { "PIN_FRAME_LEVEL_MAP_LINK", "PIN_FRAME_LEVEL_AREA_POI" }
+local routePinFrameLevelType = nil
+
+-- MoP Classic has no MAP_LINK level: an unknown type gets the default level, below the explored-area art
+local function GetRoutePinFrameLevelType()
+    if routePinFrameLevelType then
+        return routePinFrameLevelType
+    end
+    local manager = WorldMapFrame
+        and WorldMapFrame.GetPinFrameLevelsManager
+        and WorldMapFrame:GetPinFrameLevelsManager()
+    if not manager or not manager.GetValidFrameLevel then
+        return ROUTE_PIN_FRAME_LEVEL_TYPES[1]
+    end
+    local artLevel = manager:GetValidFrameLevel("PIN_FRAME_LEVEL_MAP_EXPLORATION")
+    routePinFrameLevelType = ROUTE_PIN_FRAME_LEVEL_TYPES[1]
+    for _, levelType in ipairs(ROUTE_PIN_FRAME_LEVEL_TYPES) do
+        local level = manager:GetValidFrameLevel(levelType)
+        if type(level) == "number" and type(artLevel) == "number" and level > artLevel then
+            routePinFrameLevelType = levelType
+            break
+        end
+    end
+    return routePinFrameLevelType
+end
+
 local function SetOverlayFrameRenderOrder(frame, canvas, levelOffset)
     -- Retail: map exploration (fog-clearing) textures are pins whose frame
     -- levels sit far above canvas+offset, hiding overlays in explored areas.
@@ -46,7 +72,7 @@ local function SetOverlayFrameRenderOrder(frame, canvas, levelOffset)
         and WorldMapFrame.GetPinFrameLevelsManager
         and WorldMapFrame:GetPinFrameLevelsManager()
     if manager and manager.GetValidFrameLevel then
-        local ok, mapLinkLevel = pcall(manager.GetValidFrameLevel, manager, "PIN_FRAME_LEVEL_MAP_LINK")
+        local ok, mapLinkLevel = pcall(manager.GetValidFrameLevel, manager, GetRoutePinFrameLevelType())
         if ok and type(mapLinkLevel) == "number" then
             local below = (levelOffset == MAP_OVERLAY_ARROW_LEVEL_OFFSET) and 2 or 3
             frame:SetFrameLevel(math.max(mapLinkLevel - below, 1))
@@ -134,7 +160,6 @@ local ROUTE_PIN_WORLD_MIN_SCALE = 0.45
 local ROUTE_PIN_CONTINENT_MIN_SCALE = 0.55
 local ROUTE_PIN_LOCAL_MIN_SCALE = 0.7
 local ROUTE_PIN_MAX_SCALE = 1.0
-local ROUTE_PIN_FRAME_LEVEL_TYPE = "PIN_FRAME_LEVEL_MAP_LINK"
 local CURRENT_PATH_PIN_FRAME_LEVEL_BOOST = 100
 local ROUTE_CLUSTER_DISTANCE_LOCAL = 22
 local ROUTE_CLUSTER_DISTANCE_CONTINENT = 38
@@ -362,7 +387,7 @@ local function ConfigureRoutePinLayout(pin, pinType)
     pin.base:ClearAllPoints()
     pin.highlight:ClearAllPoints()
     pin.label:ClearAllPoints()
-    pin:UseFrameLevelType(ROUTE_PIN_FRAME_LEVEL_TYPE)
+    pin:UseFrameLevelType(GetRoutePinFrameLevelType())
     ApplyRoutePinScalingLimits(pin)
     pin:SetFrameLevel(math.max(pin:GetFrameLevel() or 0, GetRoutePinBaseFrameLevel())
         + (pinType == RoutePinType.CurrentPath and CURRENT_PATH_PIN_FRAME_LEVEL_BOOST or 0))
@@ -521,6 +546,8 @@ local function GetRoutePinBadgeAtlas(sourceType)
         return "VignetteLoot"
     elseif sourceType == MRP.FilterSourceType.Vendor or sourceType == MRP.FilterSourceType.Profession then
         return "Banker"
+    elseif sourceType == MRP.FilterSourceType.PetBattle then
+        return C_Texture.GetAtlasInfo("WildBattlePetCapturable") and "WildBattlePetCapturable" or nil
     end
     return nil
 end
@@ -601,8 +628,8 @@ local function BuildRoutePinClusters(visibleRoute, canvasW, canvasH, currentStep
             end
 
             for _, collectible in ipairs(info.collectibles) do
-                -- Toy ids are item ids and can equal a mount id
-                local key = (collectible.isToy and "toy:" or "mount:") .. collectible.id
+                -- Toy ids are item ids and pet ids are species ids: both can equal a mount id
+                local key = (collectible.isToy and "toy:" or collectible.isPet and "pet:" or "mount:") .. collectible.id
                 if not seenCollectibles[key] then
                     seenCollectibles[key] = true
                     table.insert(cluster.collectibles, collectible)
@@ -683,7 +710,7 @@ local function ResetRoutePinVisuals(pin)
 end
 
 function RouteWorldMapPinMixin:OnLoad()
-    self:UseFrameLevelType(ROUTE_PIN_FRAME_LEVEL_TYPE)
+    self:UseFrameLevelType(GetRoutePinFrameLevelType())
     ApplyRoutePinScalingLimits(self)
     InitializeRoutePinVisuals(self)
     ResetRoutePinVisuals(self)
@@ -691,7 +718,7 @@ end
 
 function RouteWorldMapPinMixin:OnAcquired(x, y)
     InitializeRoutePinVisuals(self)
-    self:UseFrameLevelType(ROUTE_PIN_FRAME_LEVEL_TYPE)
+    self:UseFrameLevelType(GetRoutePinFrameLevelType())
     ApplyRoutePinScalingLimits(self)
     self:SetParent(WorldMapFrame:GetCanvas())
     self:SetPosition(x, y)
@@ -1362,9 +1389,19 @@ function Map:UpdateOverlay()
             creatureIcon = 132161 -- fallback: Interface/Icons/INV_Misc_QuestionMark
         end
 
+        local missingPets
+        if overlayCollectibles then
+            for _, collectible in ipairs(overlayCollectibles) do
+                if collectible.isPet and not select(3, MRP.Util.GetCollectibleInfo(collectible)) then
+                    missingPets = missingPets or {}
+                    missingPets[collectible.id] = collectible
+                end
+            end
+        end
+
         local openWorldPinIdx = 0
 
-        local function AcquireOpenWorldOverlayPin(xPercent, yPercent, note)
+        local function AcquireOpenWorldOverlayPin(xPercent, yPercent, note, collectible)
             openWorldPinIdx = openWorldPinIdx + 1
             local pin = AcquireRoutePin("openWorld:" .. openWorldPinIdx, canvas, xPercent / 100, yPercent / 100)
             if not pin then
@@ -1372,10 +1409,14 @@ function Map:UpdateOverlay()
             end
 
             ConfigureRoutePinLayout(pin, RoutePinType.OpenWorld)
-            ApplyOpenWorldPinVisualState(pin, ROUTE_OPEN_WORLD_PIN_SIZE, creatureIcon)
+            local icon = creatureIcon
+            if collectible then
+                icon = select(2, MRP.Util.GetCollectibleInfo(collectible)) or creatureIcon
+            end
+            ApplyOpenWorldPinVisualState(pin, ROUTE_OPEN_WORLD_PIN_SIZE, icon)
             pin.tooltipTitle = openWorldOverlayData.sourceName or ""
             pin.tooltipLines = note and { note } or nil
-            pin.tooltipCollectibles = openWorldOverlayData.collectibles
+            pin.tooltipCollectibles = collectible and { collectible } or openWorldOverlayData.collectibles
             pin.tooltipWarning = nil
             pin.routeStepIndices = nil
             pin:EnableMouse(true)
@@ -1451,7 +1492,14 @@ function Map:UpdateOverlay()
             if isSpawns then
                 -- Spawns mode: creature portrait at each spawn location
                 for _, wp in ipairs(visibleWaypoints) do
-                    AcquireOpenWorldOverlayPin(wp.x, wp.y, "Can spawn at this location")
+                    if wp.pet then
+                        local pet = missingPets and missingPets[wp.pet]
+                        if pet then
+                            AcquireOpenWorldOverlayPin(wp.x, wp.y, L["Can be found around here"], pet)
+                        end
+                    else
+                        AcquireOpenWorldOverlayPin(wp.x, wp.y, "Can spawn at this location")
+                    end
                 end
             elseif isPatrol then
                 -- Patrol mode: creature portrait at first waypoint only
@@ -1525,7 +1573,7 @@ function Map:UpdateOverlay()
                         local collectibles = {}
                         for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
                             if MRP.Core:IsCollectibleAllowed(collectible) then
-                                table.insert(collectibles, { id = collectible.id, name = collectible.name, icon = collectible.icon, spellId = collectible.spellId, itemId = collectible.itemId, altItemIds = collectible.altItemIds, isToy = collectible.isToy })
+                                table.insert(collectibles, { id = collectible.id, name = collectible.name, icon = collectible.icon, spellId = collectible.spellId, itemId = collectible.itemId, altItemIds = collectible.altItemIds, isToy = collectible.isToy, isPet = collectible.isPet })
                             end
                         end
                         local diffWarning
@@ -1548,7 +1596,7 @@ function Map:UpdateOverlay()
                             stepIdx = i,
                             x = x,
                             y = y,
-                            name = step.source.name,
+                            name = step.source.type == MRP.FilterSourceType.PetBattle and MRP.UI:GetLocalizedStepName(step) or step.source.name,
                             sourceType = step.source.type,
                             conditionsMet = MRP.Util.AreStepConditionsMet(step),
                             conditions = MRP.Util.GetStepConditions(step),

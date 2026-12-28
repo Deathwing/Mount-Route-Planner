@@ -19,8 +19,10 @@
 ---@field maxStepsBehind number Maximum steps behind current to show on map.
 ---@field unlimitedStepsBehind boolean Whether to show all steps behind (ignores maxStepsBehind).
 ---@field hideMinimapButton boolean Whether to hide the minimap button.
+---@field minimapOffsetX number? Horizontal minimap button offset.
+---@field minimapOffsetY number? Vertical minimap button offset.
 ---@field lastSeenVersion string? The last addon version observed during login.
----@field lastSeenChangelogVersion string? The last changelog content version observed during login.
+---@field lastSeenChangelogVersion string? The last changelog content version shown.
 ---@field lastChangelogVersion string? The last changelog content version whose popup was dismissed.
 ---@field lastUpdatePopupVersion string? The newest addon version whose update-source popup was shown.
 ---@field newestDetectedUpdateVersion string? The newest remote addon version detected from peers.

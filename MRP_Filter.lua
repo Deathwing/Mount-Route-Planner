@@ -88,7 +88,7 @@ end
 function Filter:IsCollectibleTypeShown(collectible)
     local collectibleTypes = MRP_CharacterSettings.filter.collectibleTypes
     if not collectibleTypes then
-        return not collectible.isToy
+        return not collectible.isToy and not collectible.isPet
     end
     return collectibleTypes[MRP.Util.GetCollectibleType(collectible)] == true
 end
@@ -205,6 +205,7 @@ end
 
 function Filter:UpdateFilteredSteps()
     self.filteredSteps = {}
+    self.filteredPets = {}
 
     -- MRP.Core loads after this file; the load-time Apply runs without the faction, class and race gates
     local canCheckGates = MRP.Core and MRP.Core.IsCollectibleAllowed
@@ -224,6 +225,9 @@ function Filter:UpdateFilteredSteps()
                                 end
                                 if allowed then
                                     local _, _, collected = MRP.Util.GetCollectibleInfo(collectible)
+                                    if collectible.isPet then
+                                        self.filteredPets[collectible.id] = collected
+                                    end
                                     if MRP_CharacterSettings.filter.collectedStates[collected] then
                                         table.insert(self.filteredSteps, step)
                                         break

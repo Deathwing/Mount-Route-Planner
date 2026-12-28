@@ -40,7 +40,8 @@ MRP_CharacterSettings = {
         },
         collectibleTypes = {
             [MRP.FilterCollectibleType.Mount] = true,
-            [MRP.FilterCollectibleType.Toy] = true
+            [MRP.FilterCollectibleType.Toy] = true,
+            [MRP.FilterCollectibleType.Pet] = true
         },
         factions = {
             [MRP.FilterFaction.Neutral] = true,

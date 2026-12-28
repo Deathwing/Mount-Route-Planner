@@ -28,7 +28,7 @@ if not MRPData.Internal then return end
 ---@class OpenWorld : BaseEntry
 ---@field questID number the questID for lockout tracking (0 = always farmable)
 ---@field mechanic string the mechanic type ("kill", "click", "interact")
----@field sourceType string? the source type ("Treasure", "Quest", "Vendor", "Profession", etc.)
+---@field sourceType string? the source type ("Treasure", "Quest", "Vendor", "Profession", "PetBattle", etc.)
 ---@field npcID number? the NPC ID for targeting (nil or 0 for non-NPC sources)
 ---@field note string? an optional note about the source
 ---@field waypoints OpenWorldWaypoint[]? additional map locations to highlight
@@ -42,6 +42,7 @@ if not MRPData.Internal then return end
 ---@field x number the x coordinate (0-100 map percent)
 ---@field y number the y coordinate (0-100 map percent)
 ---@field mapID number? optional mapID if different from the main entry's mapID
+---@field pet number? pet species found here: the pin shows that pet until it is collected
 
 ---@class JournalEncounter
 ---@field id number the encounterID
@@ -114,12 +115,21 @@ if not MRPData.Internal then return end
 ---@field source MountSource the source details of the toy
 ---@field isToy boolean? set by the addon when it lists the toy among a step's collectibles
 
----@alias Collectible Mount|Toy
+---@class Pet
+---@field id number the speciesID of the pet
+---@field name string the name of the pet
+---@field icon number the icon texture ID of the pet
+---@field itemId number? the itemID that teaches the pet (nil for pets caught in pet battles)
+---@field source MountSource the source details of the pet
+---@field isPet boolean? set by the addon when it lists the pet among a step's collectibles
+
+---@alias Collectible Mount|Toy|Pet
 
 ---@class Step
 ---@field id number the stepID
 ---@field mounts Mount[] the list of mounts in this step
 ---@field toys Toy[]? the list of toys in this step
+---@field pets Pet[]? the list of pets in this step
 ---@field source StepSource the source details of the step
 ---@field expansion number the expansion of the step
 

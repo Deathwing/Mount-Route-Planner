@@ -109,7 +109,7 @@ end)
 resetBtn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:AddLine(L["Reset Steps"])
-    GameTooltip:AddLine(L["Clears current progress and steps"], 1, 1, 1)
+    GameTooltip:AddLine(L["Return to the first step"], 1, 1, 1)
     GameTooltip:Show()
 end)
 
@@ -146,6 +146,7 @@ end
 local collectibleTypeLabels = {
     [MRP.FilterCollectibleType.Mount] = L["Mounts"],
     [MRP.FilterCollectibleType.Toy] = L["Toys"],
+    [MRP.FilterCollectibleType.Pet] = L["Pets"],
 }
 
 local function AddDropdownCheckboxButton_FilterCollectibleType(level, k)
@@ -338,6 +339,53 @@ function UI:AddPossibleInCombatWarning()
 end
 
 -- Opened from addon code, the Toy Box can no longer use toys
+local function ShowPetInJournal(speciesId)
+    if not PetJournal then
+        return
+    end
+    if WOW_PROJECT_ID == WOW_PROJECT_MAINLINE then
+        if PetJournal_SelectSpecies then
+            PetJournal_SelectSpecies(PetJournal, speciesId)
+        end
+        return
+    end
+    -- Classic clients: PetJournal_SelectSpecies errors unless the pet's row is on screen
+    local scrollBox = PetJournal.ScrollBox
+    if scrollBox and scrollBox.ScrollToElementDataByPredicate then
+        scrollBox:ScrollToElementDataByPredicate(function(elementData)
+            local _, rowSpeciesId = C_PetJournal.GetPetInfoByIndex(elementData.index)
+            return rowSpeciesId == speciesId
+        end)
+    end
+    if PetJournal_ShowPetCardBySpeciesID then
+        PetJournal_ShowPetCardBySpeciesID(speciesId)
+    end
+end
+
+local AWAY_CONDITION_TYPES = { holiday = true, timewalking = true, warfront = true }
+
+local function IsStepSourceAway(step)
+    for _, condition in ipairs(MRP.Util.GetStepConditions(step)) do
+        if not condition.met and AWAY_CONDITION_TYPES[condition.type] then
+            return true
+        end
+    end
+    return false
+end
+
+local function RefreshTooltipOnItemLoad(button, itemId)
+    if button.mrpPendingItemId == itemId or not (Item and Item.CreateFromItemID) then
+        return
+    end
+    button.mrpPendingItemId = itemId
+    Item:CreateFromItemID(itemId):ContinueOnItemLoad(function()
+        local onEnter = button:GetScript("OnEnter")
+        if onEnter and GameTooltip:IsOwned(button) then
+            onEnter(button)
+        end
+    end)
+end
+
 local function GetCollectionsJournalMacro(tabIndex)
     local journal = CollectionsJournal
     if not journal then
@@ -714,7 +762,11 @@ function UI:Toogle()
 
         frame:Show()
         self:ShowPathfindingWarnings()
-        self:UpdateDisplay()
+        if MRP.Util.PetOwnershipChanged(MRP.Filter.filteredPets) then
+            MRP.Filter:Apply()
+        else
+            self:UpdateDisplay()
+        end
     else
         frame:Hide()
         MRP.Map:ClearOverlay()
@@ -722,8 +774,18 @@ function UI:Toogle()
 end
 
 local tomtomIds = {}
-local hasSuperTrackedUserWaypoint = false
+local trackedWaypoint
 local lastStep
+
+local function IsPlannerWaypoint()
+    if not C_Map.GetUserWaypoint then return false end
+    local point = C_Map.GetUserWaypoint()
+    if MRP.Util.IsSecret(point) or not point or MRP.Util.IsSecret(point.uiMapID) or point.uiMapID ~= trackedWaypoint.mapId then return false end
+    local pos = point.position
+    if MRP.Util.IsSecret(pos) or not pos or MRP.Util.IsSecret(pos.x) or MRP.Util.IsSecret(pos.y) then return false end
+    if type(pos.x) ~= "number" or type(pos.y) ~= "number" then return false end
+    return math.abs(pos.x - trackedWaypoint.pos.x) < 1e-6 and math.abs(pos.y - trackedWaypoint.pos.y) < 1e-6
+end
 
 function UI:ShowPathfindingWarnings()
     if not frame:IsShown() then
@@ -789,16 +851,14 @@ function UI:ShowPathfindingWarnings()
 end
 
 function UI:UpdateDisplay()
-    if not frame:IsShown() then
-        MRP.Map:UpdateOverlay()
-        return
-    end
-
     local steps = MRP.Filter.filteredSteps
     local idx = MRP_CharacterSettings.currentStep
     local step = steps[idx]
-
-    self:HideCenterAction()
+    local hidden = step and not frame:IsShown()
+    if hidden and (not lastStep or step == lastStep) then
+        MRP.Map:UpdateOverlay()
+        return
+    end
 
     if TomTom and TomTom["RemoveWaypoint"] then
         for _, id in ipairs(tomtomIds) do
@@ -807,12 +867,21 @@ function UI:UpdateDisplay()
         tomtomIds = {}
     end
 
-    if hasSuperTrackedUserWaypoint then
-        C_Map.ClearUserWaypoint()
-        C_SuperTrack.SetSuperTrackedUserWaypoint(false)
-        hasSuperTrackedUserWaypoint = false
+    if trackedWaypoint then
+        if IsPlannerWaypoint() then
+            C_Map.ClearUserWaypoint()
+            C_SuperTrack.SetSuperTrackedUserWaypoint(false)
+        end
+        trackedWaypoint = nil
     end
 
+    if hidden then
+        lastStep = nil
+        self:ClearCurrentPathfindingData()
+        return
+    end
+
+    self:HideCenterAction()
     if frame.rewardIcons then
         for _, icon in ipairs(frame.rewardIcons) do
             icon:Hide()
@@ -834,7 +903,8 @@ function UI:UpdateDisplay()
         prevBtn:Disable()
         nextBtn:Disable()
         resetBtn:Disable()
-        MRP.Map:UpdateOverlay()
+        MRP.Map:SetOpenWorldOverlay(nil)
+        self:ClearCurrentPathfindingData()
         return
     end
 
@@ -848,9 +918,10 @@ function UI:UpdateDisplay()
             totalIconsForStep = totalIconsForStep + 1
         end
     end
-    local iconsPerRow = math.max(8, math.ceil(totalIconsForStep / 2))
-    local iconSpacing = math.min(36, math.floor(360 / iconsPerRow))
-    local rows = totalIconsForStep > 0 and (totalIconsForStep > iconsPerRow and 2 or 1) or 0
+    local maxRows = totalIconsForStep > 28 and 3 or 2
+    local iconsPerRow = math.max(8, math.ceil(totalIconsForStep / maxRows))
+    local iconSpacing = math.min(maxRows == 3 and 24 or 36, math.floor(360 / iconsPerRow))
+    local rows = math.min(2, math.ceil(totalIconsForStep / iconsPerRow))
     frame.noteText:SetPoint("TOP", frame.stepText, "BOTTOM", 0, -40 - (rows - 1) * 18)
 
     local index = 1
@@ -872,9 +943,9 @@ function UI:UpdateDisplay()
             local mountBtn = CreateFrame("Button", nil, frame, "InsecureActionButtonTemplate")
             mountBtn:SetSize(iconSpacing - 4, iconSpacing - 4)
             do
-                local row = index > iconsPerRow and 1 or 0
+                local row = math.floor((index - 1) / iconsPerRow)
                 local col = index - 1 - row * iconsPerRow
-                local iconsInRow = row == 0 and math.min(iconsPerRow, totalIconsForStep) or (totalIconsForStep - iconsPerRow)
+                local iconsInRow = math.min(iconsPerRow, totalIconsForStep - row * iconsPerRow)
                 local startX = (frame:GetWidth() - (iconsInRow * iconSpacing)) / 2
                 mountBtn:SetPoint("TOPLEFT", frame, "TOPLEFT", startX + col * iconSpacing, -84 - row * iconSpacing)
             end
@@ -917,6 +988,8 @@ function UI:UpdateDisplay()
             local journalTab
             if collectible.isToy then
                 journalTab = COLLECTIONS_JOURNAL_TAB_INDEX_TOYS or 3
+            elseif collectible.isPet then
+                journalTab = COLLECTIONS_JOURNAL_TAB_INDEX_PETS or 2
             else
                 journalTab = COLLECTIONS_JOURNAL_TAB_INDEX_MOUNTS or 1
             end
@@ -924,11 +997,16 @@ function UI:UpdateDisplay()
             mountBtn:SetScript("OnEnter", function()
                 ---@diagnostic disable-next-line: param-type-mismatch
                 GameTooltip:SetOwner(mountBtn, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(self:GetLocalizedBossName(collectible), 1, 1, 1)
+                GameTooltip:AddLine(step.source.type == MRP.FilterSourceType.PetBattle and self:GetLocalizedStepName(step) or self:GetLocalizedBossName(collectible), 1, 1, 1)
                 if collectible.isToy then
                     GameTooltip:AddLine(format(L["Toy: %s"], name or collectible.name))
                     if isCollected then
                         GameTooltip:AddLine(L["You have collected this toy"], 1, 1, 0.6)
+                    end
+                elseif collectible.isPet then
+                    GameTooltip:AddLine(format(L["Pet: %s"], name or collectible.name))
+                    if isCollected then
+                        GameTooltip:AddLine(L["You have collected this pet"], 1, 1, 0.6)
                     end
                 else
                     GameTooltip:AddLine(format(L["Mount: %s"], name or collectible.name, 0.6, 1, 0.6))
@@ -936,6 +1014,7 @@ function UI:UpdateDisplay()
                         GameTooltip:AddLine(L["You have collected this mount"], 1, 1, 0.6)
                     end
                 end
+                local sourceAway = IsStepSourceAway(step)
                 for _, difficultyId in ipairs(relevantDifficultyIds) do
                     local state = defeatedMap[difficultyId]
                     local sType = step.source.type
@@ -943,6 +1022,8 @@ function UI:UpdateDisplay()
                         if sType == MRP.FilterSourceType.Vendor then
                             if state.defeated then
                                 GameTooltip:AddLine(L["This vendor has been visited"], 1, 0.6, 0.6)
+                            elseif sourceAway then
+                                GameTooltip:AddLine(L["This vendor is not available right now"], 1, 0.6, 0)
                             else
                                 GameTooltip:AddLine(L["This vendor is available"], 0.6, 1, 0.6)
                             end
@@ -958,6 +1039,8 @@ function UI:UpdateDisplay()
                             else
                                 GameTooltip:AddLine(L["This treasure has not been looted"], 0.6, 0.6, 1)
                             end
+                        elseif sType == MRP.FilterSourceType.PetBattle then
+                            GameTooltip:AddLine(L["Catch it in a pet battle in this zone"], 0.6, 1, 0.6)
                         elseif sType == MRP.FilterSourceType.Profession then
                             GameTooltip:AddLine(L["This recipe source is available"], 0.6, 1, 0.6)
                         else
@@ -976,6 +1059,8 @@ function UI:UpdateDisplay()
                         if sType == MRP.FilterSourceType.Vendor then
                             if state.defeated then
                                 GameTooltip:AddLine(format(L["%s: This vendor has been visited"], difficultyText), 1, 0.6, 0.6)
+                            elseif sourceAway then
+                                GameTooltip:AddLine(format(L["%s: This vendor is not available right now"], difficultyText), 1, 0.6, 0)
                             else
                                 GameTooltip:AddLine(format(L["%s: This vendor is available"], difficultyText), 0.6, 1, 0.6)
                             end
@@ -1015,7 +1100,7 @@ function UI:UpdateDisplay()
                         if c.type == "gold" then
                             part = C_CurrencyInfo.GetCoinTextureString(c.amount)
                         elseif c.type == "currency" and c.currencyId then
-                            local currencyInfo = C_CurrencyInfo.GetCurrencyInfo(c.currencyId)
+                            local currencyInfo = C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(c.currencyId)
                             if currencyInfo then
                                 part = format("%s |T%s:0|t %s", c.amount, currencyInfo.iconFileID, currencyInfo.name)
                             else
@@ -1029,6 +1114,7 @@ function UI:UpdateDisplay()
                                 part = c.amount .. " " .. name
                             else
                                 part = tostring(c.amount)
+                                RefreshTooltipOnItemLoad(mountBtn, c.itemId)
                             end
                         end
                         if part then
@@ -1074,7 +1160,7 @@ function UI:UpdateDisplay()
                     GameTooltip:AddLine(L["Right-click to view in Encounter Journal"], 1, 1, 1)
                 end
                 if allowShiftLeftClick then
-                    GameTooltip:AddLine(collectible.isToy and L["Shift + Left-click to open the Toy Box"] or L["Shift + Left-click to view in Mount Journal"], 1, 1, 1)
+                    GameTooltip:AddLine(collectible.isToy and L["Shift + Left-click to open the Toy Box"] or collectible.isPet and L["Shift + Left-click to view in Pet Journal"] or L["Shift + Left-click to view in Mount Journal"], 1, 1, 1)
                 end
 
                 local sourceNote = self:GetLocalizedSourceNote(collectible)
@@ -1121,11 +1207,13 @@ function UI:UpdateDisplay()
                 end
 
                 if button == "LeftButton" and allowShiftLeftClick and IsModifiedClick("SHIFT") then
-                    if not collectible.isToy and MountJournal_SetSelected then
+                    if collectible.isPet then
+                        ShowPetInJournal(collectible.id)
+                    elseif not collectible.isToy and MountJournal_SetSelected then
                         MountJournal_SetSelected(collectible.id, collectible.spellId)
                     end
                     if self.showJournalTabHint then
-                        local tabName = collectible.isToy and (TOY_BOX or L["Toys"]) or (MOUNTS or L["Mounts"])
+                        local tabName = collectible.isToy and (TOY_BOX or L["Toys"]) or collectible.isPet and (PETS or L["Pets"]) or (MOUNTS or L["Mounts"])
                         UIErrorsFrame:AddMessage(format(L["Switch to the %s tab"], tabName), 1, 0.82, 0)
                     end
                 elseif button == "LeftButton" and allowLeftClick then
@@ -1285,7 +1373,7 @@ function UI:UpdateDisplay()
             table.insert(overlayCollectibles, collectible)
         end
     end
-    MRP.Map:SetOpenWorldOverlay(entry, step.source.name, overlayCollectibles)
+    MRP.Map:SetOpenWorldOverlay(entry, step.source.type == MRP.FilterSourceType.PetBattle and self:GetLocalizedStepName(step) or step.source.name, overlayCollectibles)
     MRP.Map:UpdateOverlay()
 
     if (MRP.Core:CanPossiblyTrashIt()) then -- REMOVE_LINE
@@ -1323,6 +1411,7 @@ end
 
 function UI:ClearCurrentPathfindingData()
     MRP.Map.pathKey = nil
+    MRP.Map.pathTarget = nil
     MRP.Map.path = nil
     MRP.Map.pathPos = 1
     MRP.Map.pathStep = nil
@@ -1420,7 +1509,7 @@ end
 function UI:GetLocalizedSourceNote(collectible)
     if collectible.source.note then
         -- The localized notes are keyed by mount id
-        if collectible.isToy then
+        if collectible.isToy or collectible.isPet then
             return collectible.source.note
         end
         if collectible.source.note:find("Reins of the Quantum Courser") then
@@ -1443,6 +1532,17 @@ end
 ---@param step Step
 ---@return string
 function UI:GetLocalizedStepName(step)
+    if step.source.type == MRP.FilterSourceType.PetBattle then
+        local entry = MRP.Data.OPEN_WORLD[step.source.name]
+        local mapInfo = entry and entry.mapID and C_Map.GetMapInfo(entry.mapID)
+        if mapInfo and mapInfo.name then
+            if entry.mapID == 1527 or entry.mapID == 1530 then
+                return format(L["Wild pets: %s (BfA)"], mapInfo.name)
+            end
+            return format(L["Wild pets: %s"], mapInfo.name)
+        end
+    end
+
     for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
         if collectible.source.journalEncounter then
             if step.source.type == MRP.FilterSourceType.WorldBoss then
@@ -1547,7 +1647,7 @@ function UI:AddUserWaypoint(loc, loca, key)
     if C_Map.CanSetUserWaypointOnMap(loc.mapId) then
         C_Map.SetUserWaypoint(coords)
         C_SuperTrack.SetSuperTrackedUserWaypoint(true)
-        hasSuperTrackedUserWaypoint = true
+        trackedWaypoint = loc
     else
         local mapInfo = C_Map.GetMapInfo(loc.mapId)
         while mapInfo and mapInfo.parentMapID and mapInfo.mapType > Enum.UIMapType.Continent do

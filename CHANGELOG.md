@@ -1,5 +1,20 @@
 # Mount Route Planner
 
+## [v2.9.0](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.9.0) (2026-12-28)
+[Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.9.0) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
+
+### New Features
+- Plan routes for missing pets on Retail, MoP, Cata, Wrath Classic and WoW Forever.
+- Find pets from vendors, drops, quests, treasures, dungeon and raid bosses and holiday events.
+- Retail and MoP Classic group wild pets by zone and mark known spawn locations on the map.
+- Filter by mounts, toys and pets, and get nearby alerts for pet sources.
+
+### Fixes
+- The minimap button stays where you drag it, and world map pins are back on MoP Classic.
+
+### Changes
+- Vendor tooltips show more prices and flag absent holiday vendors. Popups wait until you’re resting.
+
 ## [v2.8.0](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.8.0) (2026-12-11)
 [Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.8.0) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
 
