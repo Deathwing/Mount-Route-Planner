@@ -1,5 +1,16 @@
 # Mount Route Planner
 
+## [v2.9.1](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.9.1) (2027-01-02)
+[Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.9.1) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
+
+### Changes
+- WoW Forever now includes routes for Felsteed, Dreadsteed and the Venomhide Ravasaur.
+- Lindormi lists 16 more mounts on Retail. Updated vendor prices and Brawler's Guild ranks.
+- Holiday stops follow realm time. Winter Veil alerts stop for each gift you claim. Timewalking vendors and difficulties refresh without a reload.
+- Collecting mounts, toys or pets updates your route even with the planner closed. Collecting several at once no longer skips the next stop.
+- Auto-Skip moves past claimed chests even when your collection takes a moment to update.
+- Classic keeps learned flight paths when both standalone and embedded travel data are loaded. Choosing a Pandaren faction preserves your filters.
+
 ## [v2.9.0](https://github.com/Deathwing/Mount-Route-Planner/releases/tag/v2.9.0) (2026-12-28)
 [Full Changelog](https://github.com/Deathwing/Mount-Route-Planner/commits/v2.9.0) [Previous Releases](https://github.com/Deathwing/Mount-Route-Planner/releases)
 

@@ -82,15 +82,29 @@ function Util.IsSpellMountKnown(spellId)
     return known == true
 end
 
-local function HasMountItem(itemId)
+function Util.ItemCount(itemId, includeBank)
     local count
     if C_Item and C_Item.GetItemCount then
-        count = C_Item.GetItemCount(itemId, true, true, true, true)
+        if includeBank then
+            count = C_Item.GetItemCount(itemId, true, true, true, true)
+        else
+            count = C_Item.GetItemCount(itemId)
+        end
     elseif GetItemCount then
-        count = GetItemCount(itemId, true)
+        count = GetItemCount(itemId, includeBank)
     end
-    if Util.IsSecret(count) then return nil end
-    return (count or 0) > 0
+    if not Util.IsSecret(count) and type(count) == "number" then return count end
+end
+
+local function HasMountItem(itemId)
+    local count = Util.ItemCount(itemId, true)
+    if count ~= nil then return count > 0 end
+end
+
+function Util.IsToy(itemId)
+    if not C_ToyBox or not C_ToyBox.GetToyInfo then return false end
+    local id = C_ToyBox.GetToyInfo(itemId)
+    if not Util.IsSecret(id) then return id ~= nil and id ~= false end
 end
 
 function Util.UsesMountFallback()
@@ -98,27 +112,62 @@ function Util.UsesMountFallback()
 end
 
 -- Bag and spellbook events are frequent. Refilter only if a mount's ownership changed.
-local mountItems, mountSpells, journalMounts = {}, {}, {}
-local function CheckMount(states, id, probe)
+local mountItems, mountSpells, journalMounts = { tracked = {} }, { tracked = {} }, {}
+local pendingMounts, pendingJournal = false, false
+
+local journalRetries = {}
+
+-- A mount can take several seconds to reach the journal. Only recheck the new ID.
+function Util.RetryMountJournal(mountID, onLearned)
+    if Util.IsSecret(mountID) or type(mountID) ~= "number" or journalMounts[mountID] or journalRetries[mountID]
+        or not (C_MountJournal and C_MountJournal.GetMountInfoByID) then return end
+
+    local delay = 1
+    local function retry()
+        if journalRetries[mountID] ~= retry then return end
+        local collected = select(11, C_MountJournal.GetMountInfoByID(mountID))
+        if not Util.IsSecret(collected) and collected then
+            journalRetries[mountID] = nil
+            onLearned()
+        elseif delay < 8 then
+            delay = delay * 2
+            C_Timer.After(delay, retry)
+        else
+            journalRetries[mountID] = nil
+            pendingJournal = true
+        end
+    end
+    journalRetries[mountID] = retry
+    C_Timer.After(delay, retry)
+end
+
+-- Keep confirmed ownership across restrictions, but only poll the current route.
+function Util.BeginMountScan()
+    if not Util.UsesMountFallback() then return end
+    mountItems.tracked, mountSpells.tracked = {}, {}
+end
+
+-- Tooltip reads must leave the route's ownership snapshot intact.
+local function CheckMount(states, id, probe, recordOwnership)
     local owned = probe(id)
-    if owned == nil then owned = states[id] or false end
-    if Util.UsesMountFallback() and states[id] == nil then states[id] = owned end
+    if owned == nil then
+        pendingMounts = true
+        owned = states[id] or false
+    end
+    if recordOwnership and Util.UsesMountFallback() then
+        states[id] = owned
+        states.tracked[id] = true
+    end
     return owned
 end
 
-function Util.MountOwnershipChanged(event)
-    local states, probe
-    if event == "BAG_UPDATE_DELAYED" then
-        states, probe = mountItems, HasMountItem
-    elseif event == "SPELLS_CHANGED" then
-        states, probe = mountSpells, Util.IsSpellMountKnown
-    else
-        return false
-    end
+local function UpdateMountStates(states, probe)
     local changed = false
-    for id, previous in pairs(states) do
+    for id in pairs(states.tracked) do
         local owned = probe(id)
-        if owned ~= nil and previous ~= owned then
+        if owned == nil then
+            pendingMounts = true
+        elseif states[id] ~= owned then
             states[id] = owned
             changed = true
         end
@@ -126,15 +175,38 @@ function Util.MountOwnershipChanged(event)
     return changed
 end
 
+function Util.MountOwnershipChanged(event, retry)
+    if event == "BAG_UPDATE_DELAYED" then
+        return UpdateMountStates(mountItems, HasMountItem)
+    elseif event == "SPELLS_CHANGED" then
+        return UpdateMountStates(mountSpells, Util.IsSpellMountKnown)
+    elseif retry and (pendingMounts or pendingJournal or next(journalRetries)) then
+        local journal = pendingJournal
+        for id in pairs(journalRetries) do
+            local collected = select(11, C_MountJournal.GetMountInfoByID(id))
+            if not Util.IsSecret(collected) and collected then
+                journalRetries[id] = nil
+                journal = true
+            end
+        end
+        pendingMounts, pendingJournal = false, false
+        local items = UpdateMountStates(mountItems, HasMountItem)
+        local spells = UpdateMountStates(mountSpells, Util.IsSpellMountKnown)
+        return journal or items or spells
+    end
+    return false
+end
+
 ---@param mount Mount
+---@param recordOwnership boolean?
 ---@return number? itemId the first owned item that teaches the mount
-local function FindOwnedMountItem(mount)
-    if mount.itemId and mount.itemId > 0 and CheckMount(mountItems, mount.itemId, HasMountItem) then
+local function FindOwnedMountItem(mount, recordOwnership)
+    if mount.itemId and mount.itemId > 0 and CheckMount(mountItems, mount.itemId, HasMountItem, recordOwnership) then
         return mount.itemId
     end
     if mount.altItemIds then
         for _, itemId in ipairs(mount.altItemIds) do
-            if CheckMount(mountItems, itemId, HasMountItem) then
+            if CheckMount(mountItems, itemId, HasMountItem, recordOwnership) then
                 return itemId
             end
         end
@@ -143,10 +215,11 @@ local function FindOwnedMountItem(mount)
 end
 
 ---@param mount Mount
+---@param recordOwnership boolean?
 ---@return string name
 ---@return any icon
 ---@return boolean isCollected
-function Util.GetMountInfoSafe(mount)
+function Util.GetMountInfoSafe(mount, recordOwnership)
     local name = mount.name or ""
     ---@type any
     local icon = (mount.icon and mount.icon ~= 0) and mount.icon or nil
@@ -165,9 +238,11 @@ function Util.GetMountInfoSafe(mount)
             icon = journalIcon
         end
         if Util.IsSecret(journalCollected) then
+            pendingJournal = true
             journalCollected = journalMounts[mount.id]
         elseif journalCollected ~= nil then
             journalMounts[mount.id] = journalCollected or nil
+            if recordOwnership and journalCollected then journalRetries[mount.id] = nil end
         end
         -- Era, TBC and Forever mounts can be owned as bag items or class spells the journal may not report
         if journalCollected ~= nil and (journalCollected or not Util.UsesMountFallback()) then
@@ -176,7 +251,7 @@ function Util.GetMountInfoSafe(mount)
         end
     end
 
-    if mount.spellId and CheckMount(mountSpells, mount.spellId, Util.IsSpellMountKnown) then
+    if mount.spellId and CheckMount(mountSpells, mount.spellId, Util.IsSpellMountKnown, recordOwnership) then
         if C_Spell and C_Spell.GetSpellInfo then
             local spellInfo = C_Spell.GetSpellInfo(mount.spellId)
             if spellInfo then
@@ -200,7 +275,7 @@ function Util.GetMountInfoSafe(mount)
     end
 
     if not isCollected then
-        local ownedItemId = FindOwnedMountItem(mount)
+        local ownedItemId = FindOwnedMountItem(mount, recordOwnership)
         if ownedItemId then
             isCollected = true
             local item = Util.GetItem(ownedItemId)
@@ -258,7 +333,14 @@ function Util.GetCollectibleType(collectible)
     return MRP.FilterCollectibleType.Mount
 end
 
+-- Several objects can share a stop, including different presents that both reward pets.
+function Util.ObjectRewardsCollectible(object, collectible)
+    return object.type == Util.GetCollectibleType(collectible)
+        and (not object.collectibleIDs or object.collectibleIDs[collectible.id] == true)
+end
+
 local journalPets, pendingPets = {}, {}
+local journalToys, pendingToys = {}, {}
 
 --- True when the client can tell which pets are collected.
 ---@return boolean
@@ -276,31 +358,58 @@ local function ReadPetOwnership(id)
     return true
 end
 
--- A zero at login can be provisional. Tooltip reads must leave the route snapshot intact.
-function Util.PetOwnershipChanged(filteredPets)
-    if not Util.SupportsPets() then return false end
-    local ready = false
-    for id in pairs(pendingPets) do
-        if ReadPetOwnership(id) then
-            pendingPets[id] = nil
-            ready = true
+function Util.IsPetCollected(id)
+    ReadPetOwnership(id)
+    return journalPets[id] == true
+end
+
+local function ReadToyOwnership(itemId)
+    local owned = PlayerHasToy(itemId)
+    if Util.IsSecret(owned) or type(owned) ~= "boolean" then
+        pendingToys[itemId] = true
+        return false
+    end
+    journalToys[itemId] = owned or nil
+    return true
+end
+
+function Util.IsToyCollected(itemId)
+    if not PlayerHasToy then return false end
+    ReadToyOwnership(itemId)
+    return journalToys[itemId] == true
+end
+
+-- A first read at login can be provisional. Tooltips must leave the route snapshot intact.
+local function JournalChanged(filtered, pendingOnly, known, pending, read)
+    if not filtered then return false end
+    for id in pairs(pending) do
+        if filtered[id] == nil then pending[id] = nil end
+    end
+    for id in pairs(pendingOnly and pending or filtered) do
+        if read(id) then
+            pending[id] = nil
+            if (known[id] == true) ~= filtered[id] then return true end
         end
     end
-    if filteredPets and not ready then
-        for id, collected in pairs(filteredPets) do
-            if ReadPetOwnership(id) and (journalPets[id] == true) ~= collected then return true end
-        end
-    end
-    return ready
+    return false
+end
+
+function Util.PetOwnershipChanged(filteredPets, pendingOnly)
+    return Util.SupportsPets() and JournalChanged(filteredPets, pendingOnly, journalPets, pendingPets, ReadPetOwnership)
+end
+
+function Util.ToyOwnershipChanged(filteredToys, pendingOnly)
+    return PlayerHasToy ~= nil and JournalChanged(filteredToys, pendingOnly, journalToys, pendingToys, ReadToyOwnership)
 end
 
 ---@param collectible Collectible
+---@param recordOwnership boolean?
 ---@return string name
 ---@return any icon
 ---@return boolean isCollected
-function Util.GetCollectibleInfo(collectible)
+function Util.GetCollectibleInfo(collectible, recordOwnership)
     if not collectible.isToy and not collectible.isPet then
-        return Util.GetMountInfoSafe(collectible)
+        return Util.GetMountInfoSafe(collectible, recordOwnership)
     end
 
     local name = collectible.name or ""
@@ -318,22 +427,21 @@ function Util.GetCollectibleInfo(collectible)
                     icon = petIcon
                 end
             end
-            ReadPetOwnership(collectible.id)
-            isCollected = journalPets[collectible.id] == true
+            isCollected = Util.IsPetCollected(collectible.id)
         end
         return name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", isCollected
     end
     if C_ToyBox and C_ToyBox.GetToyInfo then
         local _, toyName, toyIcon = C_ToyBox.GetToyInfo(collectible.itemId)
-        if toyName then
+        if not Util.IsSecret(toyName) and toyName then
             name = toyName
         end
-        if toyIcon then
+        if not Util.IsSecret(toyIcon) and toyIcon then
             icon = toyIcon
         end
     end
 
-    return name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", PlayerHasToy ~= nil and PlayerHasToy(collectible.itemId) == true
+    return name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", Util.IsToyCollected(collectible.itemId)
 end
 
 function Util.HasData()
@@ -353,7 +461,7 @@ end
 -- =====================================================================
 
 --- Condition types returned by GetStepConditions.
----@alias ConditionType "faction"|"warfront"|"reputation"|"holiday"|"timewalking"|"class"
+---@alias ConditionType "faction"|"warfront"|"reputation"|"holiday"|"timewalking"|"class"|"level"
 
 ---@class StepCondition
 ---@field type ConditionType
@@ -427,23 +535,23 @@ function Util.GetProfessionRank(profession)
     local IsSecret = Util.IsSecret
     if GetProfessions and GetProfessionInfo then
         local indexes = { GetProfessions() }
-        local anyIndex = false
+        local anyIndex, unreadable = false, false
         for i = 1, 5 do
             local index = indexes[i]
             if IsSecret(index) then
-                return nil
-            end
-            if index then
+                unreadable = true
+            elseif index then
                 anyIndex = true
                 local _, _, skillLevel, _, _, _, skillLine = GetProfessionInfo(index)
-                if IsSecret(skillLine) or IsSecret(skillLevel) then
-                    return nil
-                end
-                if skillLine == profession.skillLineId then
+                if IsSecret(skillLine) or skillLine == nil then
+                    unreadable = true
+                elseif skillLine == profession.skillLineId then
+                    if IsSecret(skillLevel) then return true end
                     return true, skillLevel
                 end
             end
         end
+        if unreadable then return nil end
         -- Era and TBC may expose an empty GetProfessions next to the skill lines
         if anyIndex or not (GetNumSkillLines and GetSkillLineInfo) then
             return false
@@ -455,23 +563,21 @@ function Util.GetProfessionRank(profession)
         if not professionName or IsSecret(professionName) then
             return nil
         end
-        local anyCollapsed = false
+        local incomplete = false
         local count = GetNumSkillLines()
         if IsSecret(count) or type(count) ~= "number" then return nil end
         for i = 1, count do
             local skillName, isHeader, isExpanded, skillRank = GetSkillLineInfo(i)
-            if IsSecret(skillName) or IsSecret(isHeader) or IsSecret(isExpanded) or IsSecret(skillRank) then
-                return nil
-            end
-            if isHeader then
-                if not isExpanded then
-                    anyCollapsed = true
-                end
+            if IsSecret(skillName) or IsSecret(isHeader) then
+                incomplete = true
+            elseif isHeader then
+                if IsSecret(isExpanded) or not isExpanded then incomplete = true end
             elseif skillName == professionName then
+                if IsSecret(skillRank) then return true end
                 return true, skillRank
             end
         end
-        if anyCollapsed then
+        if incomplete then
             return nil
         end
         return false
@@ -483,8 +589,9 @@ end
 --- Build the list of ALL conditions that apply to a step.
 --- Each entry is { type, key, met, message }.
 ---@param step Step
+---@param forAutoSkip boolean?
 ---@return StepCondition[]
-function Util.GetStepConditions(step)
+function Util.GetStepConditions(step, forAutoSkip)
     local entry = Util.GetStepEntry(step)
     if not entry then return {} end
 
@@ -497,6 +604,15 @@ function Util.GetStepConditions(step)
     end
 
     local conditions = {}
+    if entry.minLevel then
+        local level = UnitLevel("player")
+        conditions[#conditions + 1] = {
+            type = "level",
+            key = "minLevel",
+            met = not Util.IsSecret(level) and type(level) == "number" and level >= entry.minLevel,
+            message = format(ITEM_MIN_LEVEL or "Requires Level %d", entry.minLevel),
+        }
+    end
     for _, key in ipairs(rawKeys) do
         local condType, met
         if key == "horde_only" then
@@ -524,7 +640,7 @@ function Util.GetStepConditions(step)
             end
         elseif key:find("^event_") then
             condType = "holiday"
-            met = MRP.Holidays:IsHolidayEventActive(key)
+            met = MRP.Holidays:IsHolidayEventActive(key, step.source.type, forAutoSkip and step or nil)
         elseif key == "timewalking_any" then
             condType = "timewalking"
             met = next(MRP.Core:GetActiveTimewalkingMap()) ~= nil
@@ -558,9 +674,10 @@ end
 
 --- Returns true only when every condition on the step is satisfied.
 ---@param step Step
+---@param forAutoSkip boolean?
 ---@return boolean
-function Util.AreStepConditionsMet(step)
-    local conditions = Util.GetStepConditions(step)
+function Util.AreStepConditionsMet(step, forAutoSkip)
+    local conditions = Util.GetStepConditions(step, forAutoSkip)
     for _, c in ipairs(conditions) do
         if not c.met then return false end
     end

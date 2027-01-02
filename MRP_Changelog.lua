@@ -11,9 +11,20 @@ local GetAddOnMetadataCompat = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddO
 local CURRENT_VERSION = GetAddOnMetadataCompat(ADDON_NAME, "Version") or "v0.0.0"
 -- Only advance this when CHANGELOG_CONTENT gains new user-facing notes.
 -- Patch/data-only releases can keep the previous changelog version to suppress a new popup.
-local CHANGELOG_VERSION = "v2.9.0"
+local CHANGELOG_VERSION = "v2.9.1"
 
 local CHANGELOG_CONTENT = [[
+|cffffd200Mount Route Planner 2.9.1|r
+
+|cff00ff00Changes|r
+- WoW Forever now includes routes for Felsteed, Dreadsteed and the Venomhide Ravasaur.
+- Lindormi lists 16 more mounts on Retail. Updated vendor prices and Brawler's Guild ranks.
+- Holiday stops follow realm time. Winter Veil alerts stop for each gift you claim. Timewalking vendors and difficulties refresh without a reload.
+- Collecting mounts, toys or pets updates your route even with the planner closed. Collecting several at once no longer skips the next stop.
+- Auto-Skip moves past claimed chests even when your collection takes a moment to update.
+- Classic keeps learned flight paths when both standalone and embedded travel data are loaded. Choosing a Pandaren faction preserves your filters.
+
+
 |cffffd200Mount Route Planner 2.9.0|r
 
 |cff00ff00What's New|r
@@ -262,7 +273,9 @@ local function CreateChangelogFrame()
         return changelogFrame
     end
 
-    local frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    local frameName = "MountRoutePlannerChangelogFrame"
+    local frame = CreateFrame("Frame", frameName, UIParent, "BackdropTemplate")
+    UISpecialFrames[#UISpecialFrames + 1] = frameName
     frame:SetSize(620, 520)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("DIALOG")
@@ -286,6 +299,10 @@ local function CreateChangelogFrame()
             bottom = 11,
         },
     })
+    local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
+    fill:SetPoint("TOPLEFT", 11, -12)
+    fill:SetPoint("BOTTOMRIGHT", -12, 11)
+    fill:SetColorTexture(0, 0, 0, 1)
     frame:Hide()
 
     MRP.Frames.ChangelogFrame = frame
@@ -336,22 +353,11 @@ local function CreateChangelogFrame()
         self.dismissCheckbox:SetChecked(MRP_Settings and MRP_Settings.lastChangelogVersion == CHANGELOG_VERSION or false)
         RefreshContentLayout(self)
         self:Raise()
-        self:EnableKeyboard(true)
         C_Timer.After(0, function()
             if changelogFrame == self and self:IsShown() then
                 RefreshContentLayout(self)
             end
         end)
-    end)
-
-    frame:SetScript("OnHide", function(self)
-        self:EnableKeyboard(false)
-    end)
-
-    frame:SetScript("OnKeyDown", function(self, key)
-        if key == "ESCAPE" then
-            self:Hide()
-        end
     end)
 
     frame:SetScript("OnSizeChanged", function(self)

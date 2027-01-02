@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.10
+
+### Changes
+- WoW Forever routes now cover Felsteed, Dreadsteed and the Venomhide Ravasaur.
+- Lindormi lists 16 more mounts on Retail. Updated vendor prices and Brawler's Guild rank requirements.
+
 ## 1.5.9
 
 ### New Features

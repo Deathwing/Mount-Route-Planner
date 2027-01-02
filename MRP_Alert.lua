@@ -43,6 +43,7 @@ local alertDebugStates = {}
 local handledAlertKeys = {}
 local alertableSteps = {}
 local alertableNpcEntries = {}
+local alertableObjectEntries = {}
 local alertableNameEntries = {}
 local alertCacheDirty = true
 local alertCacheFilteredStepsRef = nil
@@ -113,12 +114,13 @@ local function BuildNpcLookup()
     end
 end
 
-local function GetNpcIDFromGUID(guid)
+local function GetSourceIDs(guid)
     if MRP.Util.IsSecret(guid) or not guid then return nil end
 
-    local kind, _, _, _, _, npcID = strsplit("-", guid)
+    local kind, _, _, _, _, id = strsplit("-", guid)
+    if kind == "GameObject" then return nil, kind, tonumber(id) end
     if kind ~= "Creature" and kind ~= "Vehicle" then return nil, kind end
-    return npcID and tonumber(npcID) or nil, kind
+    return tonumber(id), kind
 end
 
 local function NormalizeName(name)
@@ -216,13 +218,15 @@ end
 
 --- The one missing collectible type, or nil for a mixed source.
 ---@param step Step
+---@param object table? rewards of one game object at this stop
 ---@return FilterCollectibleType|nil
-local function GetStepAlertType(step)
+local function GetStepAlertType(step, object)
     local alertType
     for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
-        if MRP.Core:IsCollectibleAllowed(collectible) then
+        if (not object or MRP.Util.ObjectRewardsCollectible(object, collectible))
+            and MRP.Core:IsCollectibleAllowed(collectible) then
             local _, _, isCollected = MRP.Util.GetCollectibleInfo(collectible)
-            if not isCollected then
+            if not isCollected and (not object or not MRP.Core:IsEncounterDefeated(collectible, step.source)) then
                 local collectibleType = MRP.Util.GetCollectibleType(collectible)
                 if alertType and alertType ~= collectibleType then
                     return nil
@@ -256,12 +260,20 @@ function Alert:InstallHooks()
         end)
     end
 
+    if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType
+        and Enum.TooltipDataType.Object then
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Object, function(tooltip, data)
+            if GameTooltip and tooltip == GameTooltip then Alert:OnObjectTooltip(data) end
+        end)
+    end
+
     alertHooksInstalled = true
 end
 
 function Alert:RefreshAlertableCache()
     wipe(alertableSteps)
     wipe(alertableNpcEntries)
+    wipe(alertableObjectEntries)
     wipe(alertableNameEntries)
 
     local steps = MRP.Filter and MRP.Filter.filteredSteps or nil
@@ -282,9 +294,23 @@ function Alert:RefreshAlertableCache()
                 if source.npcID and not alertableNpcEntries[source.npcID] then
                     alertableNpcEntries[source.npcID] = source
                 end
-                AddAlertableNameEntry(source.sourceName, source)
-                if targetName and targetName ~= source.sourceName then
-                    AddAlertableNameEntry(targetName, source)
+                if entry and entry.objects then
+                    for id, object in pairs(entry.objects) do
+                        if GetStepAlertType(step, object) then
+                            local objectSource = {
+                                objectID = id, acceptsObject = true, alertType = object.type,
+                                sourceName = source.sourceName, targetName = object.name,
+                            }
+                            alertableObjectEntries[id] = objectSource
+                            AddAlertableNameEntry(object.name, objectSource)
+                            AddAlertableNameEntry(L[object.name], objectSource)
+                        end
+                    end
+                else
+                    AddAlertableNameEntry(source.sourceName, source)
+                    if targetName and targetName ~= source.sourceName then
+                        AddAlertableNameEntry(targetName, source)
+                    end
                 end
             end
         end
@@ -366,28 +392,18 @@ local function AppendMacroLine(body, npcName)
     return nextBody, true
 end
 
-local function MapsOverlap(mapID, otherMapID)
-    local currentMapID = mapID
-    while currentMapID do
-        if currentMapID == otherMapID then
-            return true
-        end
-
-        local mapInfo = C_Map.GetMapInfo(currentMapID)
-        currentMapID = mapInfo and mapInfo.parentMapID or nil
+local function IsInMap(mapID, ancestor)
+    while not MRP.Util.IsSecret(mapID) and mapID and mapID > 0 do
+        if mapID == ancestor then return true end
+        local info = C_Map.GetMapInfo(mapID)
+        if MRP.Util.IsSecret(info) or not info then return false end
+        mapID = info.parentMapID
     end
-
-    currentMapID = otherMapID
-    while currentMapID do
-        if currentMapID == mapID then
-            return true
-        end
-
-        local mapInfo = C_Map.GetMapInfo(currentMapID)
-        currentMapID = mapInfo and mapInfo.parentMapID or nil
-    end
-
     return false
+end
+
+local function MapsOverlap(mapID, otherMapID)
+    return IsInMap(mapID, otherMapID) or IsInMap(otherMapID, mapID)
 end
 
 -- Track which vignette GUIDs we've already alerted for this session
@@ -578,7 +594,8 @@ function Alert:ShowAlert(npcName, npcID, targetName)
 
     -- Set up targeting macro
     local macroTargetName = targetName or npcName
-    if macroTargetName and not InCombatLockdown() then
+    local targetable = npcID or not (alertEntry and alertEntry.acceptsObject)
+    if macroTargetName and targetable and not InCombatLockdown() then
         alertActionBtn:SetAttribute("macrotext", "/cleartarget\n/targetexact " .. macroTargetName)
         alertActionBtn:Show()
     else
@@ -659,21 +676,62 @@ function Alert:IsRelevantMountSourceNpc(npcID)
     return false
 end
 
-function Alert:IsRelevantMountSourceName(npcName, fallback, guidKind)
+function Alert:IsRelevantMountSourceName(npcName, fallback, guidKind, objectID)
     local normalizedName = NormalizeName(npcName)
-    if not normalizedName then
-        return false
-    end
+    if not normalizedName and not objectID then return false end
 
     self:EnsureAlertableCache()
 
-    local entry = alertableNameEntries[normalizedName]
+    local entry = alertableObjectEntries[objectID] or alertableNameEntries[normalizedName]
     -- A companion can share the quest giver's name. Require its ID when one is known.
     if not entry or (fallback and entry.npcID and entry.npcID > 0) then return false end
+    if entry.objectID then
+        if guidKind ~= "GameObject" and (guidKind or fallback) then return false end
+        if objectID and entry.objectID ~= objectID then return false end
+    end
     if guidKind and guidKind ~= "Creature" and guidKind ~= "Vehicle" then
         if guidKind ~= "GameObject" or not entry.acceptsObject then return false end
     end
     return true, entry.sourceName, entry.targetName
+end
+
+-- Some clickable objects only expose the first tooltip line, without a unit or vignette.
+function Alert:OnObjectTooltip(data)
+    if not MRP_Settings or not MRP_Settings.showRareAlert or InCombatLockdown() then return end
+    local secret = MRP.Util.IsSecret
+    if secret(data) or not data or secret(data.type) or data.type ~= Enum.TooltipDataType.Object then return end
+    if secret(data.guid) or secret(data.id) then return end
+    if data.guid and type(data.guid) ~= "string" then return end
+    local _, kind, objectID = GetSourceIDs(data.guid)
+    if data.guid and (kind ~= "GameObject" or not objectID) then return end
+    if data.id and data.id ~= 0 then
+        if objectID and objectID ~= data.id then return end
+        objectID = data.id
+    end
+
+    local lines = data.lines
+    local title = not secret(lines) and lines and lines[1]
+    local name
+    if not secret(title) and title and not secret(title.type) and (title.type == nil or title.type == 0)
+        and not secret(title.leftText) and type(title.leftText) == "string" and title.leftText ~= "" then
+        name = title.leftText
+    end
+    local relevant, sourceName, targetName = self:IsRelevantMountSourceName(name, true, "GameObject", objectID)
+    if not relevant then return end
+    local entry = MRP.Data.OPEN_WORLD[sourceName]
+    if not entry or not entry.objects then return end
+    -- A different present at the same stop may already have been claimed.
+    if name and objectID then
+        local titleKey = NormalizeName(name)
+        for id, object in pairs(entry.objects) do
+            if id ~= objectID and (titleKey == NormalizeName(object.name) or titleKey == NormalizeName(L[object.name])) then
+                return
+            end
+        end
+    end
+    local mapID = C_Map.GetBestMapForUnit("player")
+    if secret(mapID) or not mapID or mapID <= 0 or not MapsOverlap(mapID, entry.mapID) then return end
+    self:ShowAlert(name or L[targetName], nil, targetName)
 end
 
 function Alert:TryShowNpcAlert(npcID, displayName)
@@ -713,13 +771,18 @@ end
 
 function Alert:BuildScanMacroBody(nearbyOnly)
     local playerMapID = C_Map.GetBestMapForUnit("player")
-    if not playerMapID then
-        return "", false
-    end
+    local secret = MRP.Util.IsSecret
+    if secret(playerMapID) or not playerMapID or playerMapID <= 0 then return "", false end
 
+    local x, y
+    if nearbyOnly then
+        local position = C_Map.GetPlayerMapPosition(playerMapID, "player")
+        if secret(position) or not position then return "", false end
+        x, y = position.x, position.y
+        if secret(x) or secret(y) or type(x) ~= "number" or type(y) ~= "number" then return "", false end
+    end
     self:EnsureAlertableCache()
 
-    local playerMapPosition = C_Map.GetPlayerMapPosition(playerMapID, "player")
     local macroBody = ""
     local addedNames = {}
 
@@ -728,9 +791,9 @@ function Alert:BuildScanMacroBody(nearbyOnly)
         local npcName = GetTargetNameForStep(step)
         local isNearby = not nearbyOnly
 
-        if nearbyOnly and entry and playerMapPosition and MapsOverlap(entry.mapID, playerMapID) and entry.x and entry.y then
-            local dx = playerMapPosition.x - (entry.x / 100)
-            local dy = playerMapPosition.y - (entry.y / 100)
+        if nearbyOnly and entry and entry.x and entry.y then
+            local dx = x - (entry.x / 100)
+            local dy = y - (entry.y / 100)
             isNearby = math.sqrt(dx * dx + dy * dy) <= SCAN_MACRO_NEAR_DISTANCE
         end
 
@@ -778,8 +841,9 @@ function Alert:TryAlertUnit(unitToken, seenGuids)
 
     local unitName = UnitName(unitToken)
     local guid = UnitGUID(unitToken)
-    local npcID, guidKind = GetNpcIDFromGUID(guid)
-    if not npcID and (MRP.Util.IsSecret(unitName) or not unitName) then
+    local npcID, guidKind, objectID = GetSourceIDs(guid)
+    if MRP.Util.IsSecret(unitName) then unitName = nil end
+    if not npcID and not objectID and not unitName then
         return false
     end
 
@@ -790,7 +854,7 @@ function Alert:TryAlertUnit(unitToken, seenGuids)
     local shown = false
 
     if not isRelevantByNpc then
-        isRelevantByName, nameEntryName, nameTargetName = self:IsRelevantMountSourceName(unitName, true, guidKind)
+        isRelevantByName, nameEntryName, nameTargetName = self:IsRelevantMountSourceName(unitName, true, guidKind, objectID)
     end
 
     if isRelevantByNpc then
@@ -810,7 +874,7 @@ function Alert:TryAlertUnit(unitToken, seenGuids)
     if isRelevantByNpc then
         shown = self:ShowAlert(targetName or entryName or L["Rare Found!"], npcID, targetName)
     elseif isRelevantByName then
-        shown = self:ShowAlert(nameTargetName or nameEntryName or L["Rare Found!"], nil, nameTargetName)
+        shown = self:ShowAlert((objectID and unitName) or nameTargetName or nameEntryName or L["Rare Found!"], nil, nameTargetName)
     end
 
     if ALERT_DEBUG_ENABLED and (trackedByNpc or isRelevantByName) then
@@ -877,11 +941,11 @@ function Alert:OnVignetteUpdate(vignetteGUID)
     local vignetteInfo = C_VignetteInfo.GetVignetteInfo(vignetteGUID)
     if MRP.Util.IsSecret(vignetteInfo) or not vignetteInfo then return end
 
-    local npcID, guidKind = GetNpcIDFromGUID(vignetteInfo.objectGUID)
+    local npcID, guidKind, objectID = GetSourceIDs(vignetteInfo.objectGUID)
     local displayName = not MRP.Util.IsSecret(vignetteInfo.name) and vignetteInfo.name or nil
     local trackedByNpc = npcID and npcToEntry[npcID] ~= nil or false
     local isRelevantByNpc, entryName, targetName = self:IsRelevantMountSourceNpc(npcID)
-    local isRelevantByName, nameEntryName, nameTargetName = self:IsRelevantMountSourceName(displayName, true, guidKind)
+    local isRelevantByName, nameEntryName, nameTargetName = self:IsRelevantMountSourceName(displayName, true, guidKind, objectID)
     local shown = false
     local matchedBy = nil
 
@@ -889,7 +953,7 @@ function Alert:OnVignetteUpdate(vignetteGUID)
         shown = self:ShowAlert(displayName or targetName or entryName, npcID, targetName)
         matchedBy = "npc"
     elseif isRelevantByName then
-        shown = self:ShowAlert(displayName, nil, nameTargetName)
+        shown = self:ShowAlert(displayName or nameTargetName, nil, nameTargetName)
         matchedBy = "name"
     end
 
@@ -1041,6 +1105,7 @@ function Alert:Disable()
     wipe(nearbyNpcGuids)
     wipe(alertableSteps)
     wipe(alertableNpcEntries)
+    wipe(alertableObjectEntries)
     wipe(alertableNameEntries)
     alertCacheFilteredStepsRef = nil
     alertCacheFilteredStepCount = 0

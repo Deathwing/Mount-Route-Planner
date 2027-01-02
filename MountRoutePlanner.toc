@@ -3,7 +3,7 @@
 ## Title-zhCN: 坐骑路线规划助手：坐骑、宠物与玩具
 ## Title-zhTW: 坐騎路線規劃助手：坐騎、寵物與玩具
 ## Author: Deathwing
-## Version: v2.9.0
+## Version: v2.9.1
 ## X-Website: https://github.com/Deathwing/Mount-Route-Planner
 ## X-Repository: https://github.com/Deathwing/Mount-Route-Planner
 ## X-Curse-Project-ID: 1644659
@@ -56,6 +56,12 @@ Locale\MRP_Locale.deDE.lua
 Locale\MRP_Locale.ruRU.lua
 Locale\MRP_Locale.zhCN.lua
 Locale\MRP_Locale.zhTW.lua
+Locale\MRP_Locale.esES.lua
+Locale\MRP_Locale.esMX.lua
+Locale\MRP_Locale.frFR.lua
+Locale\MRP_Locale.itIT.lua
+Locale\MRP_Locale.koKR.lua
+Locale\MRP_Locale.ptBR.lua
 
 MRP_Enums.lua
 MRP_Holidays.lua

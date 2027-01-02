@@ -27,6 +27,8 @@ if not MRPData.Internal then return end
 
 ---@class OpenWorld : BaseEntry
 ---@field questID number the questID for lockout tracking (0 = always farmable)
+---@field minLevel number? minimum player level for the source
+---@field objects table<number, { name: string, type: FilterCollectibleType, collectibleIDs: table<number, boolean>?, questID: number? }>? rewards and quest flags by game object
 ---@field mechanic string the mechanic type ("kill", "click", "interact")
 ---@field sourceType string? the source type ("Treasure", "Quest", "Vendor", "Profession", "PetBattle", etc.)
 ---@field npcID number? the NPC ID for targeting (nil or 0 for non-NPC sources)

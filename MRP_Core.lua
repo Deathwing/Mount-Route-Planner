@@ -50,7 +50,7 @@ function Core:NextStep()
             break
         end
         local step = MRP.Filter:GetCurrentStep()
-    until not (MRP_CharacterSettings.autoSkip and step and self:ShouldSkipStep(step))
+    until not (MRP_CharacterSettings.autoSkip and step and self:ShouldSkipStep(step, true))
 
     MRP.UI:UpdateDisplay()
 end
@@ -280,6 +280,9 @@ function Core:IsEntranceOnMap(mapId, instanceId)
     return false
 end
 
+-- A gift turn-in can reach us before the quest log catches up.
+local pendingGiftClaims = {}
+
 ---@param collectible Collectible
 ---@param source StepSource
 ---@param difficultyId number?
@@ -318,11 +321,25 @@ function Core:IsEncounterDefeated(collectible, source, difficultyId)
             return false
         end
 
-        if entry.questID and entry.questID > 0 then
-            return C_QuestLog.IsQuestFlaggedCompleted(entry.questID)
+        local questID = entry.questID
+        if entry.objects then
+            for _, object in pairs(entry.objects) do
+                if object.questID and MRP.Util.ObjectRewardsCollectible(object, collectible) then
+                    questID = object.questID
+                    break
+                end
+            end
+        end
+        if questID and questID > 0 and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+            local claimed = C_QuestLog.IsQuestFlaggedCompleted(questID)
+            if MRP.Util.IsSecret(claimed) then return true end
+            if claimed then
+                pendingGiftClaims[questID] = nil
+                return true
+            end
         end
 
-        return false
+        return pendingGiftClaims[questID] == true
     end
 
     if source.type == MRP.FilterSourceType.Raid or source.type == MRP.FilterSourceType.Dungeon then
@@ -480,14 +497,15 @@ function Core:GetConditionMessage(condition)
 end
 
 ---@param step Step
+---@param advancing boolean?
 ---@return boolean shouldSkip
-function Core:ShouldSkipStep(step)
+function Core:ShouldSkipStep(step, advancing)
     if not step then
         return false
     end
 
     -- Skip steps where any condition is unmet (faction, warfront, reputation, holiday, …)
-    if not MRP.Util.AreStepConditionsMet(step) then
+    if not MRP.Util.AreStepConditionsMet(step, advancing) then
         return true
     end
 
@@ -506,7 +524,7 @@ function Core:CheckCurrentStepComplete(force)
     end
 
     local step = MRP.Filter:GetCurrentStep()
-    if step and (force or (MRP_CharacterSettings.autoAdvance and self:ShouldSkipStep(step))) then
+    if step and (force or (MRP_CharacterSettings.autoAdvance and self:ShouldSkipStep(step, true))) then
         self:NextStep()
     end
 end
@@ -528,37 +546,36 @@ function Core:GetRelevantDifficultyIds(collectible)
     return relevantDifficultyIds
 end
 
----@class TrashItItem
----@field bag number
----@field slot number
----@field item ItemMixin
+local function TrashItemAt(bag, slot)
+    local secret = MRP.Util.IsSecret
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    if secret(info) or not info or secret(info.itemID) or not info.itemID or secret(info.isLocked) or info.isLocked
+        or secret(info.stackCount) or not info.stackCount or secret(info.quality) or not info.quality
+        or info.quality < Enum.ItemQuality.Rare or info.quality > Enum.ItemQuality.Epic then return end
+    local item = Item:CreateFromBagAndSlot(bag, slot)
+    if not item then return end
+    local inventoryType = item:GetInventoryType()
+    if secret(inventoryType) or not inventoryType or inventoryType < Enum.InventoryType.IndexHeadType
+        or inventoryType > Enum.InventoryType.Index2HweaponType then return end
+    local expansion = select(15, C_Item.GetItemInfo(info.itemID))
+    if secret(expansion) or not expansion or expansion >= MRP.EXPANSION_LEVEL then return end
+    local guid, name = item:GetItemGUID(), item:GetItemName()
+    if secret(guid) or not guid or secret(name) or not name then return end
+    local icon = not secret(info.iconFileID) and info.iconFileID or "Interface\\Icons\\INV_Misc_QuestionMark"
+    return { bag = bag, slot = slot, guid = guid, name = name, icon = icon, count = info.stackCount, quality = info.quality }
+end
 
----@return TrashItItem[] itemsToSell
 function Core:GatherTrashItData()
-    local expansionLevel = MRP.EXPANSION_LEVEL
     local itemsToSell = {}
-
     for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
-        for slot = 1, C_Container.GetContainerNumSlots(bag) do
-            local itemId = C_Container.GetContainerItemID(bag, slot)
-            if itemId then
-                local item = Item:CreateFromBagAndSlot(bag, slot)
-                if item then
-                    local inventoryType = item:GetInventoryType()
-                    if inventoryType and inventoryType >= Enum.InventoryType.IndexHeadType and inventoryType <= Enum.InventoryType.Index2HweaponType then
-                        local itemQuality = item:GetItemQuality()
-                        if itemQuality and itemQuality >= Enum.ItemQuality.Rare and itemQuality <= Enum.ItemQuality.Epic then
-                            local expansionID = select(15, C_Item.GetItemInfo(itemId))
-                            if expansionID and expansionID < expansionLevel then
-                                table.insert(itemsToSell, { bag = bag, slot = slot, item = item })
-                            end
-                        end
-                    end
-                end
+        local slots = C_Container.GetContainerNumSlots(bag)
+        if not MRP.Util.IsSecret(slots) and slots then
+            for slot = 1, slots do
+                local entry = TrashItemAt(bag, slot)
+                if entry then table.insert(itemsToSell, entry) end
             end
         end
     end
-
     return itemsToSell
 end
 
@@ -567,14 +584,15 @@ function Core:CanPossiblyTrashIt()
         return false
     end
 
-    if GetMerchantNumItems() == 0 then
-        return false
-    end
-
-    return true
+    local count = GetMerchantNumItems()
+    return not MRP.Util.IsSecret(count) and count and count > 0 or false
 end
 
+local activeTrashBatch
+
 function Core:TrashItFromData(itemsToSell)
+    local batch = {}
+    activeTrashBatch = batch
     if not self:CanPossiblyTrashIt() then
         print(L["|cffffd200[MRP]|r Trashing items is not possible at the moment."])
         C_Timer.After(0.5, function() MRP.UI:UpdateDisplay() end)
@@ -588,31 +606,39 @@ function Core:TrashItFromData(itemsToSell)
     end
 
     local function SellNext(index)
+        if batch ~= activeTrashBatch then return end
         if index > #itemsToSell then
             print(L["|cffffd200[MRP]|r All items trashed."])
             C_Timer.After(0.5, function() MRP.UI:UpdateDisplay() end)
             return
         end
 
-        if not MerchantFrame or not MerchantFrame:IsShown() then
+        if not self:CanPossiblyTrashIt() then
             print(L["|cffffd200[MRP]|r Merchant frame is not open. Please open it to trash items."])
             C_Timer.After(0.5, function() MRP.UI:UpdateDisplay() end)
             return
         end
 
         local data = itemsToSell[index]
-        if data then
-            C_Container.UseContainerItem(data.bag, data.slot)
-            print(format(L["|cffffd200[MRP]|r Trashed item: %s"], data.item:GetItemName()))
-            C_Timer.After(0.1, function() SellNext(index + 1) end)
+        -- Bag sorting can put a different item in this slot between clicks.
+        local current = TrashItemAt(data.bag, data.slot)
+        if not current or current.guid ~= data.guid or current.count ~= data.count then
+            MRP.UI:UpdateDisplay()
+            return
         end
+        C_Container.UseContainerItem(data.bag, data.slot)
+        print(format(L["|cffffd200[MRP]|r Trashed item: %s"], data.name))
+        C_Timer.After(0.1, function() SellNext(index + 1) end)
     end
 
     SellNext(1)
 end
 
-function Core:TrashIt()
-    self:TrashItFromData(self:GatherTrashItData())
+function Core:TrashIt(preview)
+    local items = MRP.UI.trashPreview
+    MRP.UI.trashPreview = nil
+    if not preview then items = self:GatherTrashItData() end
+    if items then self:TrashItFromData(items) end
 end
 
 ---@param event string
@@ -765,19 +791,24 @@ local collectionEvents = {
     PET_JOURNAL_PET_REVOKED = true,
 }
 
-local petRefreshEvents = {
+local collectionRefreshEvents = {
     PET_JOURNAL_LIST_UPDATE = true,
+    TOYS_UPDATED = true,
     PLAYER_REGEN_ENABLED = true,
     ADDON_RESTRICTION_STATE_CHANGED = true,
 }
 
 ---@param event string
 function Core:CheckForDisplayUpdate(event)
-    local retryPets = petRefreshEvents[event] or event == "PLAYER_LEAVE_COMBAT" or event == "ENCOUNTER_END"
+    local pets, toys = event == "PET_JOURNAL_LIST_UPDATE", event == "TOYS_UPDATED"
+    local retryRestricted = (collectionRefreshEvents[event] and not pets and not toys)
+        or event == "PLAYER_LEAVE_COMBAT" or event == "ENCOUNTER_END"
         or event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD"
-    local checkRoute = event == "PET_JOURNAL_LIST_UPDATE" or event == "PLAYER_ENTERING_WORLD"
-    if collectionEvents[event] or MRP.Util.MountOwnershipChanged(event)
-        or (retryPets and MRP.Util.PetOwnershipChanged(checkRoute and MRP.Filter.filteredPets)) then
+    local pendingOnly = retryRestricted and event ~= "PLAYER_ENTERING_WORLD"
+    if collectionEvents[event] or (retryRestricted and self:FilterTimewalkingSteps())
+        or MRP.Util.MountOwnershipChanged(event, retryRestricted)
+        or ((pets or retryRestricted) and MRP.Util.PetOwnershipChanged(MRP.Filter.filteredPets, pendingOnly))
+        or ((toys or retryRestricted) and MRP.Util.ToyOwnershipChanged(MRP.Filter.filteredToys, pendingOnly)) then
         MRP.Filter:Apply()
         return
     end
@@ -825,11 +856,12 @@ end
 
 ---@param event string
 function Core:CheckForTrashItInfo(event)
-    if not (event == "MERCHANT_SHOW") then
-        return
+    if event == "MERCHANT_CLOSED" then
+        activeTrashBatch = nil
+        MRP.UI.trashPreview = nil
+    elseif event == "MERCHANT_SHOW" then
+        MRP.UI:ShowActionTrashIt()
     end
-
-    MRP.UI:ShowActionTrashIt()
 end
 
 ---@param event string
@@ -885,106 +917,69 @@ local timewalkingSpellIds = {
     { expansion = MRP.FilterExpansion.Dragonflight,       spellId = 1305981 },
 }
 
----@type { [number]: boolean }?
-local activeTimewalkingMapCache = nil
-local activeTimewalkingMapCacheExpires = 0
+local activeTimewalkingMap = {}
+local timewalkingDifficulties
 
--- Secret auras are not returned, so a miss would read as "inactive".
----@return boolean
-local function AreTimewalkingAurasSecret()
-    if not C_Secrets then return false end
-    for _, data in ipairs(timewalkingSpellIds) do
-        if C_Secrets.ShouldSpellAuraBeSecret(data.spellId) then return true end
-    end
-    return false
-end
-
----@return { [number]: boolean} activeTimewalkingMap the last known map while the auras are secret
+---@return { [number]: boolean }
 function Core:GetActiveTimewalkingMap()
-    local now = time()
-    if activeTimewalkingMapCache and now < activeTimewalkingMapCacheExpires then
-        return activeTimewalkingMapCache
-    end
-
-    if AreTimewalkingAurasSecret() then
-        return activeTimewalkingMapCache or {}
-    end
-
-    local activeTimewalkingMap = {}
-
-    for _, data in ipairs(timewalkingSpellIds) do
-        if C_UnitAuras.GetPlayerAuraBySpellID(data.spellId) then
-            activeTimewalkingMap[data.expansion] = true
-        end
-    end
-
-    activeTimewalkingMapCache = activeTimewalkingMap
-    activeTimewalkingMapCacheExpires = now - (now % 3600) + 3600
-
-    return activeTimewalkingMapCache
+    return activeTimewalkingMap
 end
 
-local timewalkingFilterRetry = CreateFrame("Frame")
-timewalkingFilterRetry:SetScript("OnEvent", function()
-    if Core:FilterTimewalkingSteps() then
-        MRP.Filter:Apply()
-    end
-end)
-
---- Removes timewalking difficulties of inactive events. This cannot be undone, so it waits while the auras are secret.
----@return boolean filtered
-function Core:FilterTimewalkingSteps()
-    if AreTimewalkingAurasSecret() then
-        timewalkingFilterRetry:RegisterEvent("ENCOUNTER_END")
-        timewalkingFilterRetry:RegisterEvent("PLAYER_REGEN_ENABLED")
-        timewalkingFilterRetry:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-        if C_EventUtils and C_EventUtils.IsEventValid("ADDON_RESTRICTION_STATE_CHANGED") then
-            timewalkingFilterRetry:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+-- Keep both lists so a late aura or a weekly reset can restore the original difficulties.
+local function IndexTimewalkingDifficulties()
+    local entries = {}
+    local function add(owner, key, expansion)
+        local all = owner[key]
+        for _, difficulty in ipairs(all) do
+            if difficulty == 24 or difficulty == 33 then
+                local regular = {}
+                for _, id in ipairs(all) do
+                    if id ~= 24 and id ~= 33 then table.insert(regular, id) end
+                end
+                table.insert(entries, { owner = owner, key = key, expansion = expansion, all = all, regular = regular })
+                break
+            end
         end
-        return false
     end
-    timewalkingFilterRetry:UnregisterAllEvents()
-
-    local activeTimewalkingMap = self:GetActiveTimewalkingMap()
 
     for _, step in ipairs(MRP.Data.STEPS) do
-        if not activeTimewalkingMap[step.expansion] then
-            for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
-                local newAllowedDifficultyIds = {}
-                for _, difficultyId in ipairs(collectible.source.allowedDifficultyIds) do
-                    if difficultyId ~= 24 and difficultyId ~= 33 then
-                        table.insert(newAllowedDifficultyIds, difficultyId)
-                    end
-                end
-                collectible.source.allowedDifficultyIds = newAllowedDifficultyIds
-            end
+        for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
+            add(collectible.source, "allowedDifficultyIds", step.expansion)
         end
     end
-
-    for _, dungeon in pairs(MRP.Data.DUNGEONS) do
-        if not activeTimewalkingMap[dungeon.expansionLevel] then
-            local newAllowedDifficultyIds = {}
-            for _, difficultyId in ipairs(dungeon.availableDifficultyIds) do
-                if difficultyId ~= 24 and difficultyId ~= 33 then
-                    table.insert(newAllowedDifficultyIds, difficultyId)
-                end
-            end
-            dungeon.availableDifficultyIds = newAllowedDifficultyIds
+    for _, instances in ipairs({ MRP.Data.DUNGEONS, MRP.Data.RAIDS }) do
+        for _, instance in pairs(instances) do
+            add(instance, "availableDifficultyIds", instance.expansionLevel)
         end
     end
+    return entries
+end
 
-    for _, raid in pairs(MRP.Data.RAIDS) do
-        if not activeTimewalkingMap[raid.expansionLevel] then
-            local newAllowedDifficultyIds = {}
-            for _, difficultyId in ipairs(raid.availableDifficultyIds) do
-                if difficultyId ~= 24 and difficultyId ~= 33 then
-                    table.insert(newAllowedDifficultyIds, difficultyId)
-                end
-            end
-            raid.availableDifficultyIds = newAllowedDifficultyIds
-        end
+---@return boolean changed
+function Core:FilterTimewalkingSteps()
+    if WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE or not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then
+        return false
     end
 
+    local active = {}
+    local changed = not timewalkingDifficulties
+    for _, data in ipairs(timewalkingSpellIds) do
+        if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret and C_Secrets.ShouldSpellAuraBeSecret(data.spellId) then
+            return false
+        end
+        local aura = C_UnitAuras.GetPlayerAuraBySpellID(data.spellId)
+        if MRP.Util.IsSecret(aura) then return false end
+        if aura then active[data.expansion] = true end
+        if active[data.expansion] ~= activeTimewalkingMap[data.expansion] then changed = true end
+    end
+    if not changed then return false end
+
+    activeTimewalkingMap = active
+    timewalkingDifficulties = timewalkingDifficulties or IndexTimewalkingDifficulties()
+    for _, entry in ipairs(timewalkingDifficulties) do
+        entry.owner[entry.key] = active[entry.expansion] and entry.all or entry.regular
+        entry.owner.relevantDifficultyIds = nil
+    end
     return true
 end
 
@@ -1140,7 +1135,7 @@ function Core:InitializeSettings()
         local faction = MRP.FilterFaction[factionKey]
         if MRP_CharacterSettings.filter.factions[faction] == nil then
             local playerFaction = UnitFactionGroup("player")
-            MRP_CharacterSettings.filter.factions[faction] = factionKey == "Neutral" or (factionKey == playerFaction)
+            MRP_CharacterSettings.filter.factions[faction] = playerFaction == "Neutral" or factionKey == "Neutral" or factionKey == playerFaction
         end
     end
 
@@ -1172,7 +1167,68 @@ function Core:Rebuild()
     end
 end
 
+local function HasGiftQuest(entry, questID)
+    if not entry or not entry.objects then return false end
+    for _, object in pairs(entry.objects) do
+        if (object.questID or entry.questID) == questID then return true end
+    end
+    return false
+end
+
+-- A gift quest is complete before the player learns its reward.
+function Core:OnGiftQuestTurnedIn(questID)
+    if MRP.Util.IsSecret(questID) or type(questID) ~= "number" or questID <= 0 or pendingGiftClaims[questID] then return end
+    for _, entry in pairs(MRP.Data.OPEN_WORLD) do
+        if HasGiftQuest(entry, questID) then
+            pendingGiftClaims[questID] = true
+            if MRP.Alert then MRP.Alert:MarkAlertCacheDirty() end
+            local step = MRP.Filter:GetCurrentStep()
+            local atGift = step and HasGiftQuest(MRP.Util.GetStepEntry(step), questID)
+            C_Timer.After(0, function()
+                MRP.Filter:Apply()
+                if atGift and MRP.Filter:GetCurrentStep() == step then
+                    Core:CheckCurrentStepComplete(false)
+                end
+            end)
+            return
+        end
+    end
+end
+
+-- A single acquisition can remove a stop and send several events.
+local function ShouldCheckAfterRefresh(step, event, mounts, pets, toys, initialLogin, reload)
+    if not step then return true end
+    if MRP.Filter:GetCurrentStep() ~= step then return MRP_CharacterSettings.autoSkip end
+    if event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then return false end
+    -- PLAYER_LOGIN already checked the selected stop before the first world entry.
+    if not collectionEvents[event] and not collectionRefreshEvents[event]
+        and not (event == "PLAYER_ENTERING_WORLD" and (initialLogin or reload))
+        and event ~= "BAG_UPDATE_DELAYED" and event ~= "SPELLS_CHANGED" then return true end
+    for _, mount in ipairs(step.mounts or {}) do
+        if MRP.Filter.filteredMounts[mount] and not mounts[mount] then return true end
+    end
+    for _, pet in ipairs(step.pets or {}) do
+        if MRP.Filter.filteredPets[pet.id] and not pets[pet.id] then return true end
+    end
+    for _, toy in ipairs(step.toys or {}) do
+        if MRP.Filter.filteredToys[toy.itemId] and not toys[toy.itemId] then return true end
+    end
+    return false
+end
+
+-- A journal refresh can remove the selected stop or complete a retained one.
+local function RefreshJournal(event)
+    if IsLoggedIn and not IsLoggedIn() then return end
+    local step = MRP.Filter:GetCurrentStep()
+    local mounts, pets, toys = MRP.Filter.filteredMounts, MRP.Filter.filteredPets, MRP.Filter.filteredToys
+    Core:CheckForDisplayUpdate(event)
+    if step and mounts ~= MRP.Filter.filteredMounts and ShouldCheckAfterRefresh(step, event, mounts, pets, toys) then
+        Core:CheckCurrentStepComplete(false)
+    end
+end
+
 local watcher = CreateFrame("Frame")
+watcher:RegisterEvent("QUEST_TURNED_IN")
 watcher:RegisterEvent("BAG_UPDATE_DELAYED")
 if MRP.Util.UsesMountFallback() then
     watcher:RegisterEvent("SPELLS_CHANGED")
@@ -1186,8 +1242,8 @@ for event in pairs(collectionEvents) do
         watcher:RegisterEvent(event)
     end
 end
-if MRP.Util.SupportsPets() then
-    for event in pairs(petRefreshEvents) do
+if MRP.Util.SupportsPets() or PlayerHasToy or MRP.Util.UsesMountFallback() then
+    for event in pairs(collectionRefreshEvents) do
         if event == "PLAYER_REGEN_ENABLED" or (C_EventUtils and C_EventUtils.IsEventValid(event)) then
             watcher:RegisterEvent(event)
         end
@@ -1202,14 +1258,26 @@ watcher:RegisterEvent("UPDATE_INSTANCE_INFO")
 watcher:RegisterEvent("ZONE_CHANGED")
 watcher:RegisterEvent("ZONE_CHANGED_INDOORS")
 watcher:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-watcher:SetScript("OnEvent", function(_, event)
+watcher:SetScript("OnEvent", function(_, event, ...)
+    if event == "QUEST_TURNED_IN" then
+        Core:OnGiftQuestTurnedIn(...)
+        return
+    end
+    if collectionRefreshEvents[event] then return RefreshJournal(event) end
     Core:CheckForPathfindingWarnings(event)
     Core:CheckRaidInfo(event)
+    local previous = not MRP_CharacterSettings.autoSkip and MRP.Filter:GetCurrentStep()
+    local mounts, pets, toys = MRP.Filter.filteredMounts, MRP.Filter.filteredPets, MRP.Filter.filteredToys
     Core:CheckForDisplayUpdate(event)
-    if petRefreshEvents[event] then return end
+    if event == "NEW_MOUNT_ADDED" then
+        local mountID = ...
+        MRP.Util.RetryMountJournal(mountID, function() RefreshJournal("NEW_MOUNT_ADDED") end)
+    end
     Core:CheckForTrashItInfo(event) -- REMOVE_LINE
     Core:CheckDifficultyWarning(event)
-    Core:CheckCurrentStepComplete(false)
+    if ShouldCheckAfterRefresh(previous, event, mounts, pets, toys, ...) then
+        Core:CheckCurrentStepComplete(false)
+    end
 
     if (event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA") and MRP.Alert then
         MRP.Alert:OnZoneChanged()
@@ -1242,6 +1310,11 @@ f:RegisterEvent("PLAYER_LOGIN")
 f:SetScript("OnEvent", function()
     Core:InitializeSettings()
     Core:FilterTimewalkingSteps()
+    if WOW_PROJECT_ID == WOW_PROJECT_MAINLINE then
+        C_Timer.NewTicker(60, function()
+            if Core:FilterTimewalkingSteps() then MRP.Filter:Apply() end
+        end)
+    end
     MRP.Filter:Apply(true)
 
     if MRP.Minimap then
@@ -1319,7 +1392,7 @@ function Core:HandleSlashCommand(msg)
     elseif cmd == "version" or cmd == "versions" then
         MRP.Update:PrintVersions()
     elseif cmd == "trashit" then -- REMOVE_LINE
-        Core:TrashIt()           -- REMOVE_LINE
+        Core:TrashIt(arg1 == "preview") -- REMOVE_LINE
     elseif cmd == "route" then
         MRP.Route:Calculate()
         print(L["|cff00ff00[MRP]|r Route recalculated."])

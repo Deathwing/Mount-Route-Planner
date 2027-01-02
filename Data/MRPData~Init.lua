@@ -2,7 +2,7 @@
 -- local _, MRPData = ...
 
 local addonName = ...
-local VERSION = 10509
+local VERSION = 10510
 
 local lib = MRPData_API
 if lib and lib.VERSION and (lib.VERSION >= VERSION or not lib.Shutdown) then return end

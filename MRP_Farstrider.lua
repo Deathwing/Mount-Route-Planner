@@ -38,3 +38,32 @@ MRP.Farstrider = setmetatable({}, {
         FarstriderLib_API[k] = v
     end,
 })
+
+-- Either data package can win an update. Both save flight scans for this character.
+local isLoaded = C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
+local metadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+if MRP.EXPANSION_LEVEL <= MRP.FilterExpansion.TheBurningCrusade and isLoaded and metadata and isLoaded("FarstriderLibData")
+    and (metadata("MountRoutePlanner", "X-Embeds") or ""):find("FarstriderLibData", 1, true) then
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("ADDON_LOADED")
+    f:SetScript("OnEvent", function(self, _, name)
+        if name ~= "MountRoutePlanner" then return end
+        self:UnregisterEvent("ADDON_LOADED")
+        local standalone = FarstriderLibData_CharacterSettings or {}
+        local embedded = MountRoutePlanner_FarstriderLibData_CharacterSettings or {}
+        local known = {}
+        for _, settings in ipairs({ standalone, embedded }) do
+            if type(settings) ~= "table" then return end
+            if type(settings.knownTaxiNodes) == "table" then
+                for id, reachable in pairs(settings.knownTaxiNodes) do
+                    if type(id) == "number" and type(reachable) == "boolean" then
+                        known[id] = known[id] or reachable
+                    end
+                end
+            end
+        end
+        standalone.knownTaxiNodes, embedded.knownTaxiNodes = known, known
+        FarstriderLibData_CharacterSettings = standalone
+        MountRoutePlanner_FarstriderLibData_CharacterSettings = embedded
+    end)
+end

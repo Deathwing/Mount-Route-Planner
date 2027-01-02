@@ -295,7 +295,7 @@ function Options:InitializeIgnoredHelpfulItems()
     local ITEM_HEIGHT = 32
 
     for _, itemId in ipairs(helpfulItems) do
-        if not C_ToyBox.GetToyInfo(itemId) and C_Item.GetItemCount(itemId, true, true, true, true) > 0 then
+        if MRP.Util.IsToy(itemId) == false and (MRP.Util.ItemCount(itemId, true) or 0) > 0 then
             local item = MRP.Util.GetItem(itemId)
             local itemName = item:GetItemName()
             local itemIcon = item:GetItemIcon()

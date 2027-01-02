@@ -57,6 +57,7 @@ end
 local frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 frame:SetSize(400, 260)
 frame:SetPoint("CENTER")
+frame:SetFrameStrata("HIGH")
 frame:SetBackdrop({
     bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
     edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
@@ -70,6 +71,10 @@ frame:SetBackdrop({
         bottom = 11
     }
 })
+local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
+fill:SetPoint("TOPLEFT", 11, -12)
+fill:SetPoint("BOTTOMRIGHT", -12, 11)
+fill:SetColorTexture(0, 0, 0, 1)
 frame:SetMovable(true)
 frame:EnableMouse(true)
 frame:RegisterForDrag("LeftButton")
@@ -415,6 +420,7 @@ local function GetCollectionsJournalMacro(tabIndex)
 end
 
 local function ResetActionBtnToMacro()
+    UI.trashPreview = nil
     actionBtn:SetAttribute("type", "macro")
     actionBtn:SetAttribute("house-neighborhood-guid", nil)
     actionBtn:SetAttribute("house-guid", nil)
@@ -468,7 +474,7 @@ function UI:ShowActionUseItem(itemId)
         actionBtn:SetAttribute("macrotext", macro)
         actionBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            if C_ToyBox.GetToyInfo(itemId) then
+            if MRP.Util.IsToy(itemId) then
                 GameTooltip:SetToyByItemID(itemId)
             else
                 if InCombatLockdown() then
@@ -495,35 +501,27 @@ function UI:ShowActionTrashIt()
         return
     end
 
+    self.trashPreview = itemsToSell
     local itemsWithCount = {}
     for _, info in ipairs(itemsToSell) do
-        local item = info.item
-        local name = item:GetItemName()
-        if name then
-            if not itemsWithCount[name] then
-                itemsWithCount[name] = { count = 0, item = item }
-            end
-            itemsWithCount[name].count = itemsWithCount[name].count + item:GetStackCount()
-        end
+        local row = itemsWithCount[info.name] or { count = 0, icon = info.icon, quality = info.quality }
+        row.count = row.count + info.count
+        itemsWithCount[info.name] = row
     end
 
     actionBtn:SetNormalTexture("Interface\\Icons\\Ability_Repair")
     actionBtn:SetHighlightTexture("Interface\\Icons\\Ability_Repair")
     actionBtn:SetPushedTexture("Interface\\Icons\\Ability_Repair")
 
-    local macro = "/mrp trashit"
+    local macro = "/mrp trashit preview"
 
     actionBtn:SetAttribute("macrotext", macro)
     actionBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(L["Trash It!"], 1, 1, 1)
-        for _, info in pairs(itemsWithCount) do
-            local item = info.item
-            local name = item:GetItemName()
-            if name then
-                local r, g, b = C_Item.GetItemQualityColor(item:GetItemQuality())
-                GameTooltip:AddLine(format("|T%s:16:16:0:0|t %s (%dx)", item:GetItemIcon() or "Interface\\Icons\\INV_Misc_QuestionMark", name, info.count), r, g, b)
-            end
+        for name, info in pairs(itemsWithCount) do
+            local r, g, b = C_Item.GetItemQualityColor(info.quality)
+            GameTooltip:AddLine(format("|T%s:16:16:0:0|t %s (%dx)", info.icon, name, info.count), r, g, b)
         end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(L["Click to trash all items listed above."], 0.6, 0.6, 0.6)
@@ -601,6 +599,7 @@ function UI:ShowActionSwitchDifficulty(difficultyId)
 end
 
 function UI:HideCenterAction()
+    self.trashPreview = nil
     UI:SetGlowOverlay(actionBtn, false)
     actionBtn:Hide()
 end
@@ -762,7 +761,7 @@ function UI:Toogle()
 
         frame:Show()
         self:ShowPathfindingWarnings()
-        if MRP.Util.PetOwnershipChanged(MRP.Filter.filteredPets) then
+        if MRP.Util.PetOwnershipChanged(MRP.Filter.filteredPets) or MRP.Util.ToyOwnershipChanged(MRP.Filter.filteredToys) then
             MRP.Filter:Apply()
         else
             self:UpdateDisplay()
@@ -776,6 +775,49 @@ end
 local tomtomIds = {}
 local trackedWaypoint
 local lastStep
+
+-- A skill gain can change the warning without changing the route or its waypoints.
+local professionStep, professionPrefix, professionMessage
+local waitingForSkills
+
+local function StopWatchingSkills()
+    if not professionStep then return end
+    frame:UnregisterEvent("SKILL_LINES_CHANGED")
+    if waitingForSkills then frame:UnregisterEvent("ADDON_RESTRICTION_STATE_CHANGED") end
+    professionStep, professionPrefix, professionMessage, waitingForSkills = nil, nil, nil, nil
+end
+
+local function SetRequirementNote(prefix, message)
+    frame.noteText:SetText(message and (prefix .. "\n\n|cffff9900" .. message .. "|r") or prefix)
+end
+
+frame:SetScript("OnHide", StopWatchingSkills)
+frame:SetScript("OnEvent", function(_, event)
+    if not professionStep or not frame:IsShown() or MRP.Filter:GetCurrentStep() ~= professionStep then return end
+    if event ~= "SKILL_LINES_CHANGED" and not waitingForSkills then return end
+    for _, collectible in ipairs(MRP.Util.GetCollectibles(professionStep)) do
+        local skill = collectible.source and collectible.source.profession
+        if skill and MRP.Core:IsCollectibleAllowed(collectible) then
+            local known, rank = MRP.Util.GetProfessionRank(skill)
+            if known == nil or (known and skill.rank and WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE and not rank) then
+                if not waitingForSkills and C_EventUtils.IsEventValid("ADDON_RESTRICTION_STATE_CHANGED") then
+                    frame:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+                    waitingForSkills = true
+                end
+                return
+            end
+        end
+    end
+    if waitingForSkills then
+        frame:UnregisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+        waitingForSkills = nil
+    end
+    local message = UI:GetUnmetRequirementMessage(professionStep)
+    if message ~= professionMessage then
+        professionMessage = message
+        SetRequirementNote(professionPrefix, message)
+    end
+end)
 
 local function IsPlannerWaypoint()
     if not C_Map.GetUserWaypoint then return false end
@@ -798,10 +840,10 @@ function UI:ShowPathfindingWarnings()
     local helpfulItems = MRP.Farstrider.DATA.GetHelpfulItems()
     if #helpfulItems > 0 then
         for _, itemId in ipairs(helpfulItems) do
-            if not C_ToyBox.GetToyInfo(itemId) and not MRP_CharacterSettings.ignoredHelpfulItems[itemId] and not self:CanUseItem(itemId) and C_Item.GetItemCount(itemId) == 0 then
-                if C_Item.GetItemCount(itemId, true, true, true, true) > 0 then
-                    table.insert(missingItems, itemId)
-                end
+            if MRP.Util.IsToy(itemId) == false and not MRP_CharacterSettings.ignoredHelpfulItems[itemId]
+                and MRP.Util.ItemCount(itemId) == 0 and (MRP.Util.ItemCount(itemId, true) or 0) > 0
+                and not self:CanUseItem(itemId) then
+                table.insert(missingItems, itemId)
             end
         end
     end
@@ -892,6 +934,7 @@ function UI:UpdateDisplay()
     end
     frame.rewardIcons = {}
 
+    StopWatchingSkills()
     if not step then
         frame.stepText:SetText("")
         frame.stepInfoButton:Hide()
@@ -911,6 +954,7 @@ function UI:UpdateDisplay()
     local isAlliance = UnitFactionGroup("player") == "Alliance"
     local isHorde = UnitFactionGroup("player") == "Horde"
 
+    local hasProfession = false
     local totalIconsForStep = 0
     for _, collectible in ipairs(MRP.Util.GetCollectibles(step)) do
         local relevantDifficultyIds = MRP.Core:GetRelevantDifficultyIds(collectible)
@@ -929,6 +973,7 @@ function UI:UpdateDisplay()
         local relevantDifficultyIds = MRP.Core:GetRelevantDifficultyIds(collectible)
         if #relevantDifficultyIds > 0 and MRP.Core:IsCollectibleAllowed(collectible) then
             local name, icon, isCollected = MRP.Util.GetCollectibleInfo(collectible)
+            if not isCollected and collectible.source.profession then hasProfession = true end
 
             local defeatedMap = {}
             local allAreDefeated = true
@@ -1309,10 +1354,13 @@ function UI:UpdateDisplay()
     end
 
     if conditionsMet then
-        local requirementMessage = self:GetUnmetRequirementMessage(step)
-        if requirementMessage then
-            frame.noteText:SetText((frame.noteText:GetText() or "") .. "\n\n|cffff9900" .. requirementMessage .. "|r")
+        local message = self:GetUnmetRequirementMessage(step)
+        local prefix = (message or hasProfession) and frame.noteText:GetText() or ""
+        if hasProfession and C_EventUtils and C_EventUtils.IsEventValid("SKILL_LINES_CHANGED") then
+            professionStep, professionPrefix, professionMessage = step, prefix, message
+            frame:RegisterEvent("SKILL_LINES_CHANGED")
         end
+        if message then SetRequirementNote(prefix, message) end
     end
 
     local stepName = self:GetLocalizedStepName(step)
@@ -1678,56 +1726,52 @@ function UI:AddUserWaypoint(loc, loca, key)
     end
 end
 
----@param spellId number
----@return boolean
-function UI:CanUseSpell(spellId)
-    if not spellId then return false end
-
-    if MRP.MAINLINE_API then
-        if InCombatLockdown() then return false end
-    end
-
-    if not C_SpellBook.IsSpellInSpellBook(spellId) then return false end
-
-    local chargeInfo = C_Spell.GetSpellCharges(spellId)
-    if chargeInfo and not MRP.Util.IsSecret(chargeInfo.currentCharges) and chargeInfo.currentCharges > 0 then return true end
-
-    local cooldown = C_Spell.GetSpellCooldown(spellId)
-    if MRP.Util.IsSecret(cooldown.duration) then return cooldown.isActive == false end
-    return cooldown.duration <= 0
+local function HasCharge(spellId)
+    if MRP.Util.IsSecret(spellId) or not spellId or not C_Spell or not C_Spell.GetSpellCharges then return false end
+    local info = C_Spell.GetSpellCharges(spellId)
+    return not MRP.Util.IsSecret(info) and info and not MRP.Util.IsSecret(info.currentCharges)
+        and info.currentCharges and info.currentCharges > 0 or false
 end
 
----@param itemId number
----@return boolean
+function UI:CanUseSpell(spellId)
+    if not spellId or (MRP.MAINLINE_API and InCombatLockdown()) then return false end
+    local known = C_SpellBook and C_SpellBook.IsSpellInSpellBook and C_SpellBook.IsSpellInSpellBook(spellId)
+    if MRP.Util.IsSecret(known) or not known then return false end
+    if HasCharge(spellId) then return true end
+    local cooldown = C_Spell and C_Spell.GetSpellCooldown and C_Spell.GetSpellCooldown(spellId)
+    if MRP.Util.IsSecret(cooldown) or not cooldown then return false end
+    if MRP.Util.IsSecret(cooldown.duration) then
+        return not MRP.Util.IsSecret(cooldown.isActive) and cooldown.isActive == false
+    end
+    return type(cooldown.duration) == "number" and cooldown.duration <= 0
+end
+
 local function HasUsableToy(itemId)
-    if not PlayerHasToy(itemId) then return false end
-    -- PlayerHasToy only reports ownership; defer to the game's own usability check
-    -- so engineering-gated toys (wormhole generators, etc.) aren't offered to
-    -- characters lacking the required profession/specialization.
+    local owned = PlayerHasToy and PlayerHasToy(itemId)
+    if MRP.Util.IsSecret(owned) or not owned then return false end
     if C_ToyBox and C_ToyBox.IsToyUsable then
-        if C_ToyBox.IsToyUsable(itemId) == false then return false end
+        local usable = C_ToyBox.IsToyUsable(itemId)
+        if MRP.Util.IsSecret(usable) or usable == false then return false end
     end
     return true
 end
 
----@param itemId number
----@return boolean
 function UI:CanUseItem(itemId)
     if not itemId then return false end
-    if not (HasUsableToy(itemId) or (C_Item.GetItemCount(itemId) > 0 and C_Item.IsUsableItem(itemId))) then return false end
-
-    local duration
-    if C_Item.GetItemCooldown then
-        duration = select(2, C_Item.GetItemCooldown(itemId))
-    elseif C_Container then
-        duration = select(2, C_Container.GetItemCooldown(itemId))
+    if not HasUsableToy(itemId) then
+        local count = C_Item.GetItemCount(itemId)
+        if MRP.Util.IsSecret(count) or not count or count <= 0 then return false end
+        local usable = C_Item.IsUsableItem(itemId)
+        if MRP.Util.IsSecret(usable) or not usable then return false end
     end
-    if not MRP.Util.IsSecret(duration) and duration and duration <= 0 then return true end
-
-    local chargeInfo = C_Spell.GetSpellCharges(C_Item.GetItemSpell(itemId))
-    if chargeInfo and not MRP.Util.IsSecret(chargeInfo.currentCharges) and chargeInfo.currentCharges > 0 then return true end
-
-    return false
+    local getCooldown = C_Item.GetItemCooldown or (C_Container and C_Container.GetItemCooldown)
+    if getCooldown then
+        local _, duration = getCooldown(itemId)
+        if not MRP.Util.IsSecret(duration) and duration and duration <= 0 then return true end
+    end
+    if not C_Item.GetItemSpell then return false end
+    local _, spellId = C_Item.GetItemSpell(itemId)
+    return HasCharge(spellId)
 end
 
 function UI:ShowCurrentPathfindingStep()
